@@ -6,7 +6,7 @@ const COPY = require('./copy');
 const { SCOPE_ITEMS } = require('./scope');
 
 const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const ACTION_WORD = { MANUAL: 'Manual step', CREATE: 'Created', UPDATE: 'Updated', NO_CHANGE: 'Unchanged', FAILED: 'Failed', SKIPPED: 'Skipped', DELETED: 'Deleted' };
+const ACTION_WORD = { MANUAL: 'Manual step', CREATE: 'Created', UPDATE: 'Updated', NO_CHANGE: 'Unchanged', FAILED: 'Failed', SKIPPED: 'Skipped', DELETED: 'Deleted', COVERED: 'Already done by the tenant\'s own rule' };
 
 function collect(runs) {
   const rows = [];

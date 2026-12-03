@@ -71,7 +71,7 @@ async function resolveForTenant(client, templateIn, { cbiProfile = null } = {}) 
           left += keep.length; r.destIpCategories = keep;
         }
         if (!by.size) return true;
-        if (!left) { warnings.push(`${r.name}: not created; Zscaler's predefined DNS rule${by.size > 1 ? 's' : ''} ${[...by].map(n => `"${n}"`).join(', ')} already ${by.size > 1 ? 'do' : 'does'} this.`); return false; }
+        if (!left) { (info.dnsDropped = info.dnsDropped || []).push(r.name); warnings.push(`${r.name}: not created; Zscaler's predefined DNS rule${by.size > 1 ? 's' : ''} ${[...by].map(n => `"${n}"`).join(', ')} already ${by.size > 1 ? 'do' : 'does'} this.`); return false; }
         warnings.push(`${r.name}: ${had - left} of ${had} entries are already blocked by ${[...by].map(n => `"${n}"`).join(', ')}; only the other ${left} are in this rule.`);
         return true;
       });
@@ -137,6 +137,31 @@ async function resolveForTenant(client, templateIn, { cbiProfile = null } = {}) 
       });
       if (!policies.firewallFiltering.length) delete policies.firewallFiltering;
     }
+  }
+  // Rules left out because the tenant already does what they do: the run records them as No change with the reason, so the
+  // dry run, the ledger and the POV test runbook still show them.
+  const COV_CATEGORY = { firewallFiltering: 'Cloud Firewall', sslInspection: 'SSL Inspection', sandbox: 'Cloud Sandbox', dnsSecurity: 'DNS Security' };
+  function coveredBy(category, name, notes) {
+    const note = notes.find(n => n.startsWith(name + ':'));
+    (template.covered = template.covered || []).push({ category, name, note: note ? note.slice(name.length + 1).trim() : 'Already enforced by the tenant\'s own rules.' });
+  }
+  for (const n of (info.dnsDropped || [])) coveredBy('DNS Security', n, warnings);
+  // ---- v2.12.1 Cloud Firewall, SSL Inspection, Cloud Sandbox: rules the tenant's predefined and default rules already enforce
+  //      are not created again (see v2/rule-coverage.js). Each dropped or trimmed rule gets a note naming the tenant rule that does it.
+  const cov = require('./v2/rule-coverage');
+  for (const [key, path, fn] of [['firewallFiltering', '/api/v1/firewallFilteringRules', cov.firewall], ['sslInspection', '/api/v1/sslInspectionRules', cov.ssl], ['sandbox', '/api/v1/sandboxRules', cov.sandbox]]) {
+    if (!Array.isArray(policies[key]) || !policies[key].length) continue;
+    let tenantRules = null;
+    try { tenantRules = list(await client.apiCall('GET', path)); } catch (e) { continue; }
+    const notes = [];
+    const res = fn(policies[key], tenantRules, notes);
+    const kept = new Set(res.rules.map(r => r.name));
+    for (const r of policies[key]) if (!kept.has(r.name)) coveredBy(COV_CATEGORY[key], r.name, notes);
+    policies[key] = res.rules;
+    info.coverage = info.coverage || {};
+    info.coverage[key] = { ...res.summary, notes };
+    warnings.push(...notes);
+    if (!policies[key].length) delete policies[key];
   }
   return { template, info, warnings, errors };
 }
