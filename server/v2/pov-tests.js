@@ -15,7 +15,7 @@ const TESTS = [
   { id: 'url-block', product: 'ZIA', title: 'Blocked web category', match: /-Block-(Legal-Liability|Security-Risk|Privacy-Risk)/,
     steps: ['Browse to a site in a blocked category, for example a gambling or hacking site.'], expect: 'The Zscaler block page names the rule.' , prove: 'https://www.bet365.com/' },
   { id: 'url-caution', product: 'ZIA', title: 'Caution page', match: /-Caution-/,
-    steps: ['Browse to a streaming or shopping site.'], expect: 'A Caution page appears; Continue lets the user through and the visit is logged.', prove: 'https://www.netflix.com/' },
+    steps: ['Browse to a streaming or entertainment site (news and shopping sites stay allowed).'], expect: 'A Caution page appears; Continue lets the user through and the visit is logged.', prove: 'https://www.netflix.com/' },
   { id: 'url-isolate', product: 'ZIA', title: 'Isolate Miscellaneous / Unknown', match: /-Isolate-Misc-Unknown/,
     steps: ['Browse to a brand-new or uncategorized site.'], expect: 'The site opens in a Cloud Browser Isolation session (pixels only; copy / paste and downloads follow the isolation profile).' },
   { id: 'ssl-inspect', product: 'ZIA', title: 'SSL inspection after the Zscaler exemptions', match: /-SSL-(Inspect-Remaining|Inspect-All|Inspect-Catch-All)/,

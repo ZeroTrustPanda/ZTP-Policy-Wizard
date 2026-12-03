@@ -236,6 +236,55 @@ function register(app, requireAuth, { v2, rememberPlan, checkPlan, zpaOf, countA
       res.json(p.filter(x => x.policyToken).map(x => ({ id: x.id, name: x.name, active: !!Number(x.active), ruleOrder: x.ruleOrder, policyToken: x.policyToken })));
     } catch (e) { res.status(e.status || 502).json({ error: e.message, rateLimitedUntil: e.rateLimitedUntil }); }
   });
+  // v2.12: everything the install commands need, read from the tenant and the POV: cloud name (ZIA orgInformation), the
+  // customer's domain (intake, else the tenant's first domain) and the policy token of the POV's app profile per platform
+  app.get('/api/v2/zcc/install/context', requireAuth, async (req, res) => {
+    const st = v2(req.session), out = { cloudName: null, cloudRaw: null, userDomain: null, domains: [], windows: { tokens: [], suggested: null }, macos: { tokens: [], suggested: null }, notes: [] };
+    try {
+      const org = await req.session.client.apiCall('GET', '/api/v1/orgInformation');
+      out.cloudRaw = org.cloudName || null;
+      const short = String(org.cloudName || '').toLowerCase().split('.')[0];
+      if (install.VALID_CLOUD_NAMES.includes(short)) out.cloudName = short;
+      else if (short) out.notes.push(`The tenant's cloud is ${org.cloudName}; Client Connector does not take it as a cloud name, so CLOUDNAME is left empty.`);
+      out.domains = (org.domains || []).map(String).filter(Boolean).slice(0, 20);
+    } catch (e) { out.notes.push(`Could not read the ZIA cloud name: ${e.message}`); }
+    out.userDomain = (st.intake && st.intake.domain) || out.domains[0] || null;
+    if (st.intake && st.intake.domain && out.domains.length && !out.domains.includes(st.intake.domain)) out.notes.push(`The intake domain ${st.intake.domain} is not one of the tenant's domains (${out.domains.slice(0, 3).join(', ')}). USERDOMAIN must match the user's sign-in domain.`);
+    const prefix = st.prefix || '';
+    for (const [plat, dt] of [['windows', 3], ['macos', 4]]) {
+      try {
+        const l = list(await req.session.zccClient.getAppProfiles(dt)).filter(x => x.policyToken);
+        out[plat].tokens = l.map(x => ({ id: x.id, name: x.name, active: !!Number(x.active), policyToken: x.policyToken, mine: !!prefix && String(x.name).startsWith(prefix + '-') }));
+        const pick = out[plat].tokens.find(t => t.mine && t.active) || out[plat].tokens.find(t => t.mine) || null;
+        out[plat].suggested = pick ? pick.policyToken : null;
+      } catch (e) { out[plat].error = e.message; if (e.rateLimitedUntil) out[plat].rateLimitedUntil = e.rateLimitedUntil; }
+    }
+    res.json(out);
+  });
+  // v2.12: Windows MSI, Windows EXE and macOS commands (and scripts) built from one set of answers
+  app.post('/api/v2/zcc/install/build-all', (req, res) => {
+    const b = req.body || {};
+    const v = b.values || {};
+    const common = (plat, type) => plat === 'macos'
+      ? { cloudName: v.cloudName || '', userDomain: v.userDomain || '', policyToken: v.macToken || '', strictEnforcement: v.strictEnforcement ? '1' : '' }
+      : { CLOUDNAME: v.cloudName || '', USERDOMAIN: v.userDomain || '', POLICYTOKEN: v.windowsToken || '', STRICTENFORCEMENT: v.strictEnforcement ? '1' : '' };
+    const one = (plat, type, defName) => {
+      const params = install.collectParams(plat, type, Object.fromEntries(Object.entries(common(plat, type)).filter(([, x]) => x !== '')));
+      const issues = install.validateParams(plat, type, params);
+      const name = String((b.installerNames || {})[plat === 'macos' ? 'macos' : type] || defName).replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+      const cmd = install.buildCommand({ platform: plat, installerType: type, installerPath: name, params, silent: true, debug: true });
+      const ok = !issues.some(i => i[0] === 'ERROR');
+      const script = !ok ? null : plat === 'macos'
+        ? { name: 'install-zcc.command', content: install.buildMacScript({ installerName: name, params, version: APP_VERSION }) }
+        : { name: `install-zcc-${type}.bat`, content: install.buildBat({ installerType: type, installerName: name, params, silent: true, debug: true, version: APP_VERSION }) };
+      return { ok, platform: plat, installerType: type, installerName: name, issues, command: plat === 'macos' ? `sudo ${cmd.displayMasked}` : cmd.displayMasked, script };
+    };
+    res.json({
+      windowsMsi: one('windows', 'msi', 'Zscaler-windows-installer.msi'),
+      windowsExe: one('windows', 'exe', 'Zscaler-windows-installer.exe'),
+      macos: one('macos', 'app', 'Zscaler-osx-installer.app')
+    });
+  });
   app.post('/api/v2/zcc/install/build', (req, res) => {
     const b = req.body || {};
     const platform = b.platform === 'macos' ? 'macos' : 'windows';

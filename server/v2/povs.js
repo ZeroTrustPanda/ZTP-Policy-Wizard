@@ -102,6 +102,42 @@ function archive(id) {
   return { archived: true };
 }
 
+// v2.12: archived POVs can be listed, restored or deleted for good; a live POV can also be deleted for good straight away
+const AID_RE = /^[a-z0-9-]{3,60}-\d{10,}$/;
+function archiveDirOf(aid) {
+  if (!AID_RE.test(String(aid))) throw Object.assign(new Error('Unknown archived POV'), { status: 404 });
+  const d = path.join(ARCHIVE, aid);
+  if (!fs.existsSync(path.join(d, 'pov.json'))) throw Object.assign(new Error('Unknown archived POV'), { status: 404 });
+  return d;
+}
+function listArchived() {
+  let dirs = [];
+  try { dirs = fs.readdirSync(ARCHIVE, { withFileTypes: true }).filter(d => d.isDirectory() && AID_RE.test(d.name)).map(d => d.name); } catch (e) { return []; }
+  return dirs.map(aid => {
+    try {
+      const p = JSON.parse(fs.readFileSync(path.join(ARCHIVE, aid, 'pov.json'), 'utf8'));
+      return { archiveId: aid, id: p.id, customerName: p.customerName, prefix: p.prefix, tenant: p.tenant, status: p.status, archivedAt: new Date(Number(aid.split('-').pop())).toISOString() };
+    } catch (e) { return null; }
+  }).filter(Boolean).sort((a, b) => (a.archivedAt < b.archivedAt ? 1 : -1));
+}
+function restoreArchived(aid) {
+  const src = archiveDirOf(aid);
+  const p = JSON.parse(fs.readFileSync(path.join(src, 'pov.json'), 'utf8'));
+  let id = p.id;
+  // a POV of the same id may exist again (re-created or imported): restore under a fresh id
+  if (!ID_RE.test(String(id)) || fs.existsSync(path.join(DIR, id))) id = `${slug(p.customerName)}-${crypto.randomBytes(2).toString('hex')}`;
+  fs.renameSync(src, path.join(DIR, id));
+  if (id !== p.id) { const q = load(id); q.id = id; save(q); }
+  return load(id);
+}
+function deleteForever(id) {
+  const d = path.dirname(fileOf(id));
+  if (!fs.existsSync(d)) throw Object.assign(new Error('Unknown POV'), { status: 404 });
+  fs.rmSync(d, { recursive: true, force: true });
+  return { deleted: true };
+}
+function deleteArchived(aid) { fs.rmSync(archiveDirOf(aid), { recursive: true, force: true }); return { deleted: true }; }
+
 const EDITABLE = ['customerName', 'prefix', 'status', 'criteria', 'timeline', 'notes', 'followUps', 'guide'];
 function update(id, patch) {
   const p = load(id);
@@ -179,5 +215,5 @@ function importPov(data) {
   return update(p.id, {});
 }
 
-module.exports = { DIR, TPL_DIR, STATUSES, scrub, tenantKey, create, load, save, update, listAll, summary, archive, syncFromSession,
+module.exports = { DIR, TPL_DIR, STATUSES, scrub, tenantKey, create, load, save, update, listAll, summary, archive, listArchived, restoreArchived, deleteForever, deleteArchived, syncFromSession,
   listTemplates, loadTemplate, saveTemplate, deleteTemplate, exportPov, importPov, emptyRuns };

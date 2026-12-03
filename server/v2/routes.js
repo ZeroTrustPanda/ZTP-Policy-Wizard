@@ -123,7 +123,8 @@ function registerV2Routes(app, requireAuth) {
     if (!b.baseline) throw Object.assign(new Error('Choose a baseline framework.'), { status: 400 });
     return { baseline: b.baseline, scope: normalizeScope(b.scope), prefix, disabledRules: b.disabledRules || {}, actionSettings: b.actionSettings || { policy: {}, rules: {} },
       settingOverrides: b.settingOverrides || {}, appActions: (b.appActions && typeof b.appActions === 'object' && !Array.isArray(b.appActions)) ? b.appActions : {}, cbiProfile: b.cbiProfile || null, sslCertificate: b.sslCertificate || null,
-      editions: ((v2(session).licensing || {}).editions) || null };
+      editions: ((v2(session).licensing || {}).editions) || null,
+      migration: b.migration ? require('./routes212').migrationFor(session, b.migration, prefix) : null };
   }
 
   app.post('/api/v2/zia/generate', requireAuth, (req, res) => {
@@ -306,6 +307,28 @@ function registerV2Routes(app, requireAuth) {
     } catch (e) { res.status(502).json({ error: e.message }); }
   });
 
+  // v2.12: Bulk Rule Manager for Private Access, Digital Experience and Client Connector (every object, like ZIA's)
+  const bulk = require('./bulk');
+  const bulkCtx = (req) => ({ zpa: zpaOf(req.session), zdx: req.session.zdxClient, zcc: req.session.zccClient, prefix: v2(req.session).prefix || '', logger: req.session.logger });
+  const bulkNeeds = (req, product) => (product === 'zdx' && !req.session.zdxClient ? 'ZDX needs a OneAPI sign-in.' : product === 'zcc' && !req.session.zccClient ? 'Client Connector needs a OneAPI sign-in.' : null);
+  app.get('/api/v2/bulk/:product/objects', requireAuth, async (req, res) => {
+    const why = bulkNeeds(req, req.params.product); if (why) return res.status(400).json({ error: why });
+    try { res.json(await bulk.inventory(req.params.product, bulkCtx(req))); }
+    catch (e) { res.status(e.status || 502).json({ error: e.zdxMessage || e.message, rateLimitedUntil: e.rateLimitedUntil }); }
+  });
+  app.post('/api/v2/bulk/:product/delete', requireAuth, async (req, res) => {
+    const product = req.params.product, b = req.body || {};
+    const why = bulkNeeds(req, product); if (why) return res.status(400).json({ error: why });
+    try {
+      const key = (b.items || []).map(i => `${i.kind}:${String(i.id)}`).sort();
+      if (!b.dryRun) { const bad = checkPlan(req.session, `bulk-${product}`, { key, includeOthers: !!b.includeOthers }, b.planId); if (bad) return res.status(409).json({ error: bad }); }
+      const r = await bulk.remove(product, bulkCtx(req), b.items || [], { dryRun: !!b.dryRun, includeOthers: !!b.includeOthers });
+      if (b.dryRun) return res.json({ planId: rememberPlan(req.session, `bulk-${product}`, { key, includeOthers: !!b.includeOthers }), ...r });
+      req.session.logger.log('BULK_DELETE', { product, count: r.items.length, others: r.others.length });
+      res.json(r);
+    } catch (e) { res.status(e.status || 502).json({ error: e.zdxMessage || e.message, others: e.others, rateLimitedUntil: e.rateLimitedUntil }); }
+  });
+
   app.get('/api/v2/zdx/objects', requireAuth, async (req, res) => {
     const zdx = req.session.zdxClient;
     if (!zdx) return res.status(400).json({ error: 'ZDX needs a OneAPI sign-in.' });
@@ -391,6 +414,7 @@ function registerV2Routes(app, requireAuth) {
   require('./routes25').register(app, requireAuth, { v2, rememberPlan, checkPlan, countActions });
   require('./routes29').register(app, requireAuth, { v2, rememberPlan, checkPlan, countActions });
   require('./routes210').register(app, requireAuth, { v2 });
+  require('./routes212').register(app, { requireAuth });
   app.get('/api/v2/runs', requireAuth, (req, res) => {
     const s = v2(req.session);
     res.json({ prefix: s.prefix || null, zia: s.runs.zia.length, zcc: s.runs.zcc.length, zpa: s.runs.zpa.length });

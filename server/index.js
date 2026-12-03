@@ -52,7 +52,7 @@ setInterval(() => {
 }, 5 * 60 * 1000);
 
 // No CORS middleware: the UI is served by this same server (same origin).
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '40mb' }));   // v2.12: vendor configuration exports (Panorama XML) can be large
 
 // ========================
 // Request Logging Middleware
