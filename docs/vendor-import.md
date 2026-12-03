@@ -47,3 +47,4 @@ Every category row can be pointed at another Zscaler category and given another 
 - Rule names are shortened to ZIA's 31 characters; names that collide get a number.
 - External dynamic lists (Palo) are fetched by the firewall and are not in the export: they are listed so their entries can be added by hand.
 - An encrypted FortiGate backup cannot be read: back up again with encryption off.
+- IPv4 addresses and CIDRs in a URL list go to the category's IP ranges, which need Zscaler's custom IP ranges feature. On a tenant without it, the category is created with its host names only and the apply lists the ranges that were left out (put them in a firewall destination group, or ask Zscaler to enable the feature).

@@ -1748,8 +1748,8 @@ const CAC_APPS = [
     description: 'Box: users can open and download files but cannot upload, edit or share.' },
   // v2.12: the customer's own suite (Microsoft 365 or Google Workspace, asked at intake) is allowed above the category rules.
   // Optional: created only when the intake answer (or the SE) gives them actions.
-  { app: 'OUTLOOK', key: 'CAC-App-OutlookWeb', label: 'Outlook on the web', type: 'WEBMAIL', actions: null,
-    description: 'Outlook on the web: allowed for a Microsoft 365 customer; other webmail stays blocked by the webmail rule below.' },
+  { app: 'WINDOWS_LIVE_HOTMAIL', key: 'CAC-App-OutlookWeb', label: 'Outlook (Office 365)', type: 'WEBMAIL', actions: null,
+    description: 'Outlook (Office 365), app id WINDOWS_LIVE_HOTMAIL: allowed for a Microsoft 365 customer; personal Outlook (HOTMAIL_PERSONAL) and other webmail stay blocked by the webmail rule below.' },
   { app: 'GOOGLE_WEBMAIL', key: 'CAC-App-Gmail', label: 'Gmail', type: 'WEBMAIL', actions: null,
     description: 'Gmail: allowed for a Google Workspace customer; other webmail stays blocked by the webmail rule below.' },
   { app: 'ONEDRIVE', key: 'CAC-App-OneDrive', label: 'OneDrive', type: 'FILE_SHARE', actions: null,
@@ -1761,7 +1761,7 @@ const WEBMAIL_ALLOW = ['ALLOW_WEBMAIL_VIEW', 'ALLOW_WEBMAIL_ATTACHMENT_SEND', 'A
 const FS_SANCTIONED = ['ALLOW_FILE_SHARE_VIEW', 'ALLOW_FILE_SHARE_UPLOAD', 'ALLOW_FILE_SHARE_DOWNLOAD', 'ALLOW_FILE_SHARE_CREATE', 'ALLOW_FILE_SHARE_EDIT', 'ALLOW_FILE_SHARE_SHARE', 'ALLOW_FILE_SHARE_RENAME'];
 const AI_SANCTIONED = ['ALLOW_AI_ML_WEB_USE', 'ALLOW_AI_ML_UPLOAD'];
 const WORKSPACE_APP_ACTIONS = {
-  MICROSOFT: { OUTLOOK: WEBMAIL_ALLOW, ONEDRIVE: FS_SANCTIONED, MICROSOFT_COPILOT: AI_SANCTIONED },
+  MICROSOFT: { WINDOWS_LIVE_HOTMAIL: WEBMAIL_ALLOW, ONEDRIVE: FS_SANCTIONED, MICROSOFT_COPILOT: AI_SANCTIONED },
   GOOGLE: { GOOGLE_WEBMAIL: WEBMAIL_ALLOW, GDRIVE: FS_SANCTIONED, GOOGLE_GEMINI: AI_SANCTIONED }
 };
 WORKSPACE_APP_ACTIONS.BOTH = { ...WORKSPACE_APP_ACTIONS.MICROSOFT, ...WORKSPACE_APP_ACTIONS.GOOGLE };

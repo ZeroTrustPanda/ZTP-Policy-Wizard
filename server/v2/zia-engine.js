@@ -427,8 +427,18 @@ async function runZia(client, template, { dryRun, logger, cleanup = null }) {
   for (const c of (template.customCategories || []).filter(x => x.imported && x.name)) {
     const body = { configuredName: c.name, superCategory: 'USER_DEFINED', customCategory: true, urls: (c.urls || []).slice(), description: `${String(c.description || '').slice(0, 200)} ${TAG}`.trim() };
     if ((c.ipRanges || []).length) body.ipRanges = c.ipRanges.slice();
-    const res = await eng.upsert({ category: 'URL Category', name: c.name, listPath: '/api/v1/urlCategories?customOnly=true', createPath: '/api/v1/urlCategories',
+    let res = await eng.upsert({ category: 'URL Category', name: c.name, listPath: '/api/v1/urlCategories?customOnly=true', createPath: '/api/v1/urlCategories',
       updatePath: id => `/api/v1/urlCategories/${id}`, body });
+    // live 2.12: "Custom IP ranges are not enabled for this organization" (a tenant feature). The category is created with its
+    // host names only and the IP ranges are listed, so they can go into a firewall destination group or be enabled by Zscaler.
+    if (res && res.action === 'FAILED' && body.ipRanges && /ip ranges/i.test(String(res.error || ''))) {
+      const i = eng.ledger.lastIndexOf(res); if (i >= 0) eng.ledger.splice(i, 1);
+      delete body.ipRanges;
+      if (!body.urls.length) { eng.record({ category: 'URL Category', name: c.name, action: 'SKIPPED', error: `Only IP ranges (${c.ipRanges.join(', ')}), and custom IP ranges are not enabled on this tenant.` }); continue; }
+      res = await eng.upsert({ category: 'URL Category', name: c.name, listPath: '/api/v1/urlCategories?customOnly=true', createPath: '/api/v1/urlCategories',
+        updatePath: id => `/api/v1/urlCategories/${id}`, body });
+      eng.warnings.push(`${c.name}: custom IP ranges are not enabled on this tenant, so ${c.ipRanges.join(', ')} ${c.ipRanges.length > 1 ? 'were' : 'was'} left out. Use a firewall destination group, or ask Zscaler to enable custom IP ranges.`);
+    }
     if (res && res.id && !String(res.id).startsWith('new:')) catIds[c.name] = res.id;
     else if (dryRun && res && res.action !== 'FAILED') catIds[c.name] = c.name;
   }
