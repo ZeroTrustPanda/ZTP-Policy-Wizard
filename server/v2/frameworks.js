@@ -206,6 +206,25 @@ function build(opts, withChoices) {
     }
   }
 
+  // v2.12: policy imported from the customer's previous vendor (reviewed on the Import step), added to the areas in scope.
+  // Imported URL rules go first (they carry the customer's own decisions), SSL exemptions sit before the catch-all, firewall rules after the POV's.
+  const mig = opts.migration;
+  if (mig) {
+    const tag = (r, type) => ({ ...r, toggleKey: `${type}:${r.name}`, actionKey: `${type}:${r.name}`, canOverride: false, imported: true });
+    if (types.has('urlFiltering') && mig.urlFiltering.length) policies.urlFiltering = [...mig.urlFiltering.map(r => tag(r, 'urlFiltering')), ...(policies.urlFiltering || [])];
+    if (types.has('sslInspection') && mig.sslInspection.length) policies.sslInspection = [...mig.sslInspection.map(r => tag(r, 'sslInspection')), ...(policies.sslInspection || [])];
+    if (types.has('firewallFiltering') && mig.firewallFiltering.length) policies.firewallFiltering = [...(policies.firewallFiltering || []), ...mig.firewallFiltering.map(r => tag(r, 'firewallFiltering'))];
+    const usedCats = new Set([...(policies.urlFiltering || []), ...(policies.sslInspection || [])].flatMap(r => r.urlCategories || []));
+    objects.customCategories = [...(objects.customCategories || []), ...mig.customCategories.filter(c => usedCats.has(c.name) || c.keep)];
+    for (const k of Object.keys(disabled)) {
+      for (const t of ['urlFiltering', 'sslInspection', 'firewallFiltering']) if (Array.isArray(policies[t])) policies[t] = policies[t].filter(r => !(r.imported && r.toggleKey === k));
+    }
+    if (!types.has('urlFiltering') && mig.urlFiltering.length) notes.push('Imported URL rules are left out: URL Filtering is not in scope.');
+    if (!types.has('sslInspection') && mig.sslInspection.length) notes.push('Imported SSL exemptions are left out: SSL Inspection is not in scope.');
+    if (!types.has('firewallFiltering') && mig.firewallFiltering.length) notes.push('Imported firewall rules are left out: Cloud Firewall is not in scope.');
+    notes.push(...(mig.notes || []));
+  }
+
   // 5. v2.6.1: fit the firewall and DNS rules to the tenant's editions (opts.editions from the licensing check; unknown = keep all)
   const licenceSkipped = fitToEditions(policies, opts.editions, prefix, notes);
 

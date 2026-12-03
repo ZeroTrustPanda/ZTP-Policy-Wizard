@@ -26,15 +26,17 @@ const URL_CATEGORY_CLASSES = {
     'OTHER_SECURITY', 'ADWARE_OR_SPYWARE', 'ENCR_WEB_CONTENT',
     'DYNAMIC_DNS', 'NEWLY_REVIVED_DOMAINS'
   ],
+  // v2.12: News and Media and the shopping categories are allowed (not in any block or caution class): users read news and
+  // buy work supplies, and blocking them made POV users think the product was broken.
   BANDWIDTH_LOSS: [
     'STREAMING_MEDIA', 'RADIO_STATIONS', 'TELEVISION_AND_MOVIES', 'MUSIC',
-    'ENTERTAINMENT', 'OTHER_ENTERTAINMENT_AND_RECREATION', 'NEWS_AND_MEDIA'
+    'ENTERTAINMENT', 'OTHER_ENTERTAINMENT_AND_RECREATION'
   ],
   PRODUCTIVITY_LOSS: [
-    'OTHER_GAMES', 'SOCIAL_NETWORKING_GAMES', 'SPECIALIZED_SHOPPING',
-    'ONLINE_AUCTIONS', 'OTHER_SHOPPING_AND_AUCTIONS',
+    'OTHER_GAMES', 'SOCIAL_NETWORKING_GAMES',
     'SOCIAL_NETWORKING', 'SPORTS'
   ],
+  ALLOWED_BY_DEFAULT: ['NEWS_AND_MEDIA', 'SPECIALIZED_SHOPPING', 'ONLINE_AUCTIONS', 'OTHER_SHOPPING_AND_AUCTIONS'],
   SECURITY_RISK: [
     'NEWLY_REG_DOMAINS', 'NON_CATEGORIZABLE',
     'P2P_COMMUNICATION', 'REMOTE_ACCESS'
@@ -265,7 +267,7 @@ function generateUrlFilteringRules(tier, complianceFramework, prefix = 'ZTP') {
       urlCategories: URL_CATEGORY_CLASSES.PRODUCTIVITY_LOSS,
       protocols: ANY_PROTOCOL,
       requestMethods: ALL_REQUEST_METHODS,
-      description: 'Block gaming, shopping, social media, and other productivity loss sites (Strict mode)',
+      description: 'Block gaming, social media and sports sites (Strict mode). News and shopping stay allowed.',
       tier,
       complianceMapping: mapToCompliance('url_productivity', complianceFramework)
     });
@@ -1743,9 +1745,28 @@ const CAC_APPS = [
   { app: 'DROPBOX', key: 'CAC-App-Dropbox', label: 'Dropbox', type: 'FILE_SHARE', actions: FS_VIEW_ONLY, fallbackActions: FS_VIEW_ONLY_FALLBACK,
     description: 'Dropbox: users can open and download files but cannot upload, edit or share.' },
   { app: 'BOXNET', key: 'CAC-App-Box', label: 'Box', type: 'FILE_SHARE', actions: FS_VIEW_ONLY, fallbackActions: FS_VIEW_ONLY_FALLBACK,
-    description: 'Box: users can open and download files but cannot upload, edit or share.' }
+    description: 'Box: users can open and download files but cannot upload, edit or share.' },
+  // v2.12: the customer's own suite (Microsoft 365 or Google Workspace, asked at intake) is allowed above the category rules.
+  // Optional: created only when the intake answer (or the SE) gives them actions.
+  { app: 'OUTLOOK', key: 'CAC-App-OutlookWeb', label: 'Outlook on the web', type: 'WEBMAIL', actions: null,
+    description: 'Outlook on the web: allowed for a Microsoft 365 customer; other webmail stays blocked by the webmail rule below.' },
+  { app: 'GOOGLE_WEBMAIL', key: 'CAC-App-Gmail', label: 'Gmail', type: 'WEBMAIL', actions: null,
+    description: 'Gmail: allowed for a Google Workspace customer; other webmail stays blocked by the webmail rule below.' },
+  { app: 'ONEDRIVE', key: 'CAC-App-OneDrive', label: 'OneDrive', type: 'FILE_SHARE', actions: null,
+    description: 'OneDrive: the sanctioned file-sharing app for a Microsoft 365 customer (view and upload allowed).' }
 ];
-const CATEGORY_RULE = { SOCIAL_NETWORKING: 'social networking', AI_ML: 'AI/ML', FILE_SHARE: 'file-sharing' };
+// v2.12: what the intake answer "Microsoft 365 / Google Workspace" turns on (only actions the tenant offers are kept)
+const WEBMAIL_ALLOW = ['ALLOW_WEBMAIL_VIEW', 'ALLOW_WEBMAIL_ATTACHMENT_SEND', 'ALLOW_WEBMAIL_SEND'];
+// live 2.12: OneDrive and Google Drive offer CREATE / DOWNLOAD / EDIT / SHARE / RENAME (no VIEW / UPLOAD); only offered actions are kept
+const FS_SANCTIONED = ['ALLOW_FILE_SHARE_VIEW', 'ALLOW_FILE_SHARE_UPLOAD', 'ALLOW_FILE_SHARE_DOWNLOAD', 'ALLOW_FILE_SHARE_CREATE', 'ALLOW_FILE_SHARE_EDIT', 'ALLOW_FILE_SHARE_SHARE', 'ALLOW_FILE_SHARE_RENAME'];
+const AI_SANCTIONED = ['ALLOW_AI_ML_WEB_USE', 'ALLOW_AI_ML_UPLOAD'];
+const WORKSPACE_APP_ACTIONS = {
+  MICROSOFT: { OUTLOOK: WEBMAIL_ALLOW, ONEDRIVE: FS_SANCTIONED, MICROSOFT_COPILOT: AI_SANCTIONED },
+  GOOGLE: { GOOGLE_WEBMAIL: WEBMAIL_ALLOW, GDRIVE: FS_SANCTIONED, GOOGLE_GEMINI: AI_SANCTIONED }
+};
+WORKSPACE_APP_ACTIONS.BOTH = { ...WORKSPACE_APP_ACTIONS.MICROSOFT, ...WORKSPACE_APP_ACTIONS.GOOGLE };
+WORKSPACE_APP_ACTIONS.NONE = {};
+const CATEGORY_RULE = { SOCIAL_NETWORKING: 'social networking', AI_ML: 'AI/ML', FILE_SHARE: 'file-sharing', WEBMAIL: 'webmail' };
 const GRANULAR_CAC_RULES = [
   ...CAC_APPS.map(a => ({ key: a.key, type: a.type, applications: [a.app], actions: a.actions, fallbackActions: a.fallbackActions, appId: a.app, appLabel: a.label,
     description: `${a.description} Exception that sits above the ${CATEGORY_RULE[a.type]} rule on purpose; other apps fall through to it.` })),
@@ -1858,7 +1879,7 @@ function generateCloudAppControlRules(tier, complianceFramework, prefix = 'ZTP')
     type: 'WEBMAIL',
     ruleType: 'WEBMAIL',
     actions: ['BLOCK_WEBMAIL_VIEW', 'BLOCK_WEBMAIL_ATTACHMENT_SEND', 'BLOCK_WEBMAIL_SEND'],
-    description: 'Block all 44 personal webmail apps (Gmail, Yahoo, ProtonMail, etc.). Add allow rules above for corporate Outlook Web.',
+    description: 'Block personal webmail apps (Gmail, Yahoo, ProtonMail, etc.). The customer\'s own webmail (Outlook on the web or Gmail, from the intake answer) is allowed by the rule above.',
     tier,
     complianceMapping: mapToCompliance('cac_webmail', complianceFramework)
   });
@@ -2346,7 +2367,7 @@ function generateChecklist(template) {
 }
 
 module.exports = {
-  CAC_APPS, copilotSslRule, COPILOT_DOMAINS,
+  CAC_APPS, WORKSPACE_APP_ACTIONS, copilotSslRule, COPILOT_DOMAINS,
   ACTION_POLICY_TYPES,
   RULE_POLICY_TYPES,
   ruleKey,

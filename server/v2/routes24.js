@@ -8,7 +8,8 @@
  *   PUT    /api/v2/povs/:id                 edit status / criteria / timeline / notes / follow-ups / resume point
  *   POST   /api/v2/povs/:id/open            open in this session; refused when signed in to a different tenant
  *   POST   /api/v2/povs/close               close the open POV in this session
- *   DELETE /api/v2/povs/:id                 archive (moved to povs/_archive)
+ *   DELETE /api/v2/povs/:id                 archive (moved to povs/_archive); ?forever=1 deletes it for good
+ *   GET /api/v2/povs/archived, POST /api/v2/povs/archived/:aid/restore, DELETE /api/v2/povs/archived/:aid   (v2.12)
  *   GET    /api/v2/povs/:id/export          one-file export (no secrets)
  *   POST   /api/v2/povs/import              import an exported POV
  *   GET|POST /api/v2/pov-templates, GET|DELETE /api/v2/pov-templates/:id
@@ -61,12 +62,21 @@ function register(app, requireAuth, { v2 }) {
 
   app.post('/api/v2/povs/close', requireAuth, (req, res) => {
     const st = v2(req.session);
-    Object.assign(st, { povId: null, runs: povs.emptyRuns(), testResults: {}, posture: null, lastShadow: null, coverageSummary: null });
+    Object.assign(st, { povId: null, runs: povs.emptyRuns(), testResults: {}, posture: null, lastShadow: null, coverageSummary: null, migration: null });
     res.json({ closed: true });
   });
 
   app.post('/api/v2/povs/import', requireAuth, (req, res) => {
     try { const p = povs.importPov(req.body); res.json({ pov: povs.summary(p, tests.runbook) }); } catch (e) { fail(res, e); }
+  });
+
+  // v2.12: archived POVs (registered before /povs/:id so "archived" is not read as a POV id)
+  app.get('/api/v2/povs/archived', localOrAuth, (req, res) => res.json({ archived: povs.listArchived() }));
+  app.post('/api/v2/povs/archived/:aid/restore', localOrAuth, (req, res) => {
+    try { const p = povs.restoreArchived(req.params.aid); res.json({ pov: povs.summary(p, tests.runbook) }); } catch (e) { fail(res, e); }
+  });
+  app.delete('/api/v2/povs/archived/:aid', localOrAuth, (req, res) => {
+    try { if (req.session && req.session.logger) req.session.logger.log('POV_DELETE_ARCHIVED', { archiveId: req.params.aid }); res.json(povs.deleteArchived(req.params.aid)); } catch (e) { fail(res, e); }
   });
 
   app.get('/api/v2/povs/:id', localOrAuth, (req, res) => {
@@ -97,7 +107,7 @@ function register(app, requireAuth, { v2 }) {
       if (!povs.tenantKey(p.tenant)) { p.tenant = have; povs.save(p); }   // imported without a tenant: bind it now
       const st = v2(req.session);
       const runs = { ...povs.emptyRuns(), ...(p.runs || {}) };
-      Object.assign(st, { povId: p.id, runs, testResults: p.testResults || {}, intake: p.intake || null, prefix: p.prefix || st.prefix, posture: p.posture || null, lastShadow: p.shadow || null, coverageSummary: p.coverage || null });
+      Object.assign(st, { povId: p.id, runs, testResults: p.testResults || {}, intake: p.intake || null, prefix: p.prefix || st.prefix, posture: p.posture || null, lastShadow: p.shadow || null, coverageSummary: p.coverage || null, migration: null });   // v2.12: the POV's import is read from its folder when needed
       req.session.logger.log('POV_OPEN', { id: p.id, customer: p.customerName });
       res.json({ pov: p });
     } catch (e) { fail(res, e); }
@@ -107,6 +117,11 @@ function register(app, requireAuth, { v2 }) {
     try {
       const st = req.session && req.session.v2;
       if (st && st.povId === req.params.id) Object.assign(st, { povId: null, runs: povs.emptyRuns(), testResults: {}, posture: null, lastShadow: null, coverageSummary: null });
+      // ?forever=1 deletes the POV folder for good; otherwise it is archived and can be restored
+      if (String(req.query.forever || '') === '1') {
+        if (req.session && req.session.logger) req.session.logger.log('POV_DELETE', { id: req.params.id });
+        return res.json(povs.deleteForever(req.params.id));
+      }
       res.json(povs.archive(req.params.id));
     } catch (e) { fail(res, e); }
   });

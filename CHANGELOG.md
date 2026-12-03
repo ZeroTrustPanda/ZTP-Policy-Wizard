@@ -1,8 +1,18 @@
 # Changelog
 
-## v2.0.0 → v2.11.1 — 2026-10-19 to 2026-11-20
+## v2.0.0 → v2.12.0 — 2026-10-19 to 2026-12-03
 
-Release notes for the whole 2.x line: [docs/release-notes/v2.11.1.md](docs/release-notes/v2.11.1.md).
+Release notes for the whole 2.x line: [docs/release-notes/v2.12.0.md](docs/release-notes/v2.12.0.md).
+
+### 2.12.0
+- **Import from an existing vendor** (`v2/migrate/`, `v2/routes212.js`, `VendorImport`): parsers for PAN-OS / Panorama XML (custom URL categories incl. Category Match groups, URL filtering profiles, security and decryption rules, address / service objects), FortiGate backups (URL filter tables, web filter profiles by FortiGuard id, SSL/SSH exemptions, wildcard FQDNs, firewall policies, services, geography addresses), Netskope (URL lists, custom categories, Real-time Protection JSON export) and Cisco Secure Access (Policies API rules, destination lists, content categories, do-not-decrypt lists, destination-list CSV). Category maps for PAN-DB, FortiGuard and name-based maps for Netskope / Cisco against the ZIA category ids, checked against the tenant's list. Review rows with confidence, include and re-point / action decisions; `build()` turns kept rows into custom categories, URL / SSL / firewall rules merged by `frameworks.generate` (`opts.migration`). Engine: imported custom categories are created or updated with their URLs and IP ranges, URL and SSL rules point at the new ids, firewall rules take destination addresses and port ranges. Import kept per session and in the open POV's folder.
+- **Bulk Rule Manager** (`v2/bulk.js`, `/api/v2/bulk/:product/objects|delete`, `BulkManagerAll`): ZPA, ZDX and new Client Connector inventories of every object with built-in / in-use information; deletes in product order with BLOCKED / SKIPPED; non-wizard objects need `includeOthers`; plan check before a real delete.
+- **Client Connector install wizard** (`/api/v2/zcc/install/context`, `/api/v2/zcc/install/build-all`, `ZccInstallQuick`): cloud name from orgInformation, domain from intake, suggested policy token per platform from the POV's app profile; MSI, EXE and macOS commands and scripts in one build.
+- **POVs** (`povs.js`, `routes24.js`): archived list, restore, delete forever (live or archived); sidebar delete choice.
+- **URL classes** (`templates.js`): NEWS_AND_MEDIA, SPECIALIZED_SHOPPING, ONLINE_AUCTIONS, OTHER_SHOPPING_AND_AUCTIONS out of the bandwidth / productivity classes.
+- **Microsoft / Google shop** (intake `workspace`, `WORKSPACE_APP_ACTIONS`, per-app rules for Outlook on the web, Gmail and OneDrive): seeds per-app Cloud App Control actions from what the tenant offers and the ZDX predefined probes.
+- **DNS** (`tenant-resolve.js`): wizard DNS rules lose tunnel apps and categories that enabled predefined Block rules already cover; a fully covered rule is dropped with a note.
+- **DLP** (`zia-engine.js` `runDlp`): `reusePredefined` on a custom dictionary uses the tenant's predefined dictionary of that kind instead of creating one.
 
 ### 2.11.1
 - **Live check on a real tenant** of 2.9 to 2.11 (Internet Access, block pages, leftovers, ZDX apps with several probes); results in the release notes.

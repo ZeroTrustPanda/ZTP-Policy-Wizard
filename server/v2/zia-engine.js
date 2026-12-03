@@ -339,7 +339,7 @@ function urlRuleBody(rule, order, catIds) {
 function firewallBody(rule, order) {
   const b = { name: rule.name, description: rule.description || '', order, state: rule.state || 'ENABLED', rank: 7,
     action: rule.action === 'BLOCK_ICMP_UNREACHABLE' ? 'BLOCK_DROP' : rule.action, enableFullLogging: false };
-  for (const k of ['nwApplications', 'nwServices', 'destPorts', 'protocols', 'destIpCategories', 'destCountries', 'sourceCountries']) if (rule[k] && (!Array.isArray(rule[k]) || rule[k].length)) b[k] = rule[k];
+  for (const k of ['nwApplications', 'nwServices', 'destPorts', 'protocols', 'destIpCategories', 'destCountries', 'sourceCountries', 'destAddresses']) if (rule[k] && (!Array.isArray(rule[k]) || rule[k].length)) b[k] = rule[k];
   if (rule.standardFit) b.nwApplications = [];   // v2.6.1 Cloud Firewall Standard: matched by network services only (clears apps left from an earlier run)
   return b;
 }
@@ -348,7 +348,7 @@ function isSslCatchAll(rule) {
   const cats = rule.urlCategories || [];
   return (!cats.length || (cats.length === 1 && cats[0] === 'ANY')) && !(rule.cloudApplications || []).length && !(rule.copilotDomains || []).length && !(rule.destIpGroups || []).length && !rule.placeFirst && rule.placeLast !== false;
 }
-function sslBody(rule, order) {
+function sslBody(rule, order, catIds = {}) {
   const decrypt = rule.action === 'INSPECT' || rule.action === 'DECRYPT';
   const b = { name: rule.name, description: rule.description || '', order, state: rule.state || 'ENABLED', rank: 7, roadWarriorForKerberos: false };
   b.action = decrypt
@@ -357,7 +357,7 @@ function sslBody(rule, order) {
         showEUN: false, showEUNATP: false, overrideDefaultCertificate: false }
     : { type: 'DO_NOT_DECRYPT', doNotDecryptSubActions: { serverCertificates: 'ALLOW', bypassOtherPolicies: false, ocspCheck: false, blockSslTrafficWithNoSniEnabled: false },
         showEUN: false, showEUNATP: false, overrideDefaultCertificate: false };
-  if (rule.urlCategories && rule.urlCategories.length && !(rule.urlCategories.length === 1 && rule.urlCategories[0] === 'ANY')) b.urlCategories = rule.urlCategories;
+  if (rule.urlCategories && rule.urlCategories.length && !(rule.urlCategories.length === 1 && rule.urlCategories[0] === 'ANY')) b.urlCategories = rule.urlCategories.map(c => catIds[c] || c);
   if (Array.isArray(rule.destIpGroups) && rule.destIpGroups.length) b.destIpGroups = rule.destIpGroups.map(g => ({ id: g.id, name: g.name }));
   if (decrypt && rule.sslInterceptionCert && rule.sslInterceptionCert.id !== undefined) {
     b.action.overrideDefaultCertificate = true;
@@ -423,7 +423,19 @@ async function runZia(client, template, { dryRun, logger, cleanup = null }) {
     }
   }
 
+  // v2.12: custom URL categories imported from the customer's previous vendor, created (or updated) with their URLs
+  for (const c of (template.customCategories || []).filter(x => x.imported && x.name)) {
+    const body = { configuredName: c.name, superCategory: 'USER_DEFINED', customCategory: true, urls: (c.urls || []).slice(), description: `${String(c.description || '').slice(0, 200)} ${TAG}`.trim() };
+    if ((c.ipRanges || []).length) body.ipRanges = c.ipRanges.slice();
+    const res = await eng.upsert({ category: 'URL Category', name: c.name, listPath: '/api/v1/urlCategories?customOnly=true', createPath: '/api/v1/urlCategories',
+      updatePath: id => `/api/v1/urlCategories/${id}`, body });
+    if (res && res.id && !String(res.id).startsWith('new:')) catIds[c.name] = res.id;
+    else if (dryRun && res && res.action !== 'FAILED') catIds[c.name] = c.name;
+  }
+
   for (const r of P.urlFiltering || []) {
+    const missingCat = (r.urlCategories || []).filter(c => /-MIG-/.test(c) && !catIds[c]);
+    if (missingCat.length && !dryRun) { eng.record({ category: 'URL Filtering', name: r.name, action: 'SKIPPED', error: `Depends on custom categor${missingCat.length > 1 ? 'ies' : 'y'} ${missingCat.join(', ')}, which failed` }); continue; }
     if (r.requiresCustomCategory && r.customCategoryName && !catIds[r.customCategoryName] && !dryRun) {
       eng.record({ category: 'URL Filtering', name: r.name, action: 'SKIPPED', error: `Depends on custom category ${r.customCategoryName}, which failed` }); continue;
     }
@@ -447,7 +459,7 @@ async function runZia(client, template, { dryRun, logger, cleanup = null }) {
       if (dryRun) { eng.record({ category: 'Network Service', name: c.name, action: 'CREATE' }); svcIds[c.name] = { id: 'new' }; continue; }
       try {
         const n = await client.apiCall('POST', '/api/v1/networkServices', { name: c.name, type: 'CUSTOM', description: `Created by the Zscaler Policy Wizard (Cloud Firewall Standard) ${TAG}`,
-          destTcpPorts: (c.tcp || []).map(p => ({ start: p })), destUdpPorts: (c.udp || []).map(p => ({ start: p })) });
+          destTcpPorts: (c.tcp || []).map(p => (typeof p === 'object' ? p : { start: p })), destUdpPorts: (c.udp || []).map(p => (typeof p === 'object' ? p : { start: p })) });
         svcIds[c.name] = { id: n.id }; eng.wrote = true;
         eng.undo.push({ op: 'DELETE', path: `/api/v1/networkServices/${n.id}`, label: `Network Service: ${c.name}` });
         eng.record({ category: 'Network Service', name: c.name, action: 'CREATE', id: n.id });
@@ -482,8 +494,10 @@ async function runZia(client, template, { dryRun, logger, cleanup = null }) {
       if (r.action !== 'INSPECT' && r.action !== 'DECRYPT' && Array.isArray(r.urlCategories) && r.urlCategories.length === 0) {
         eng.record({ category: 'SSL Inspection', name: r.name, action: 'SKIPPED', error: 'Do Not Inspect with no categories left would exempt all traffic.' }); continue;
       }
+      const missingCat = (r.urlCategories || []).filter(c => /-MIG-/.test(c) && !catIds[c]);
+      if (missingCat.length && !dryRun) { eng.record({ category: 'SSL Inspection', name: r.name, action: 'SKIPPED', error: `Depends on custom category ${missingCat.join(', ')}, which failed` }); continue; }
       await eng.upsert({ category: 'SSL Inspection', name: r.name, listPath: '/api/v1/sslInspectionRules', createPath: '/api/v1/sslInspectionRules',
-        updatePath: id => `/api/v1/sslInspectionRules/${id}`, orderPath: '/api/v1/sslInspectionRules', orderOpts: { afterPredefined: true }, build: order => sslBody(r, order),
+        updatePath: id => `/api/v1/sslInspectionRules/${id}`, orderPath: '/api/v1/sslInspectionRules', orderOpts: { afterPredefined: true }, build: order => sslBody(r, order, catIds),
         // The catch-all (inspect everything remaining) goes last, below "Zscaler Recommended Exemptions" and the other predefined rules.
         placeLast: isSslCatchAll(r), placeFirst: !!r.placeFirst,
         createFallback: (e, body) => {
@@ -595,8 +609,20 @@ async function runDlp(eng, template) {
   const predefinedDict = (key) => dicts.find(d => !d.custom && d.name === key);
   const dictIds = {}, engineIds = {}, failed = new Set();
 
-  // Custom dictionaries (FWK-21)
+  // v2.12: a custom dictionary whose content Zscaler already ships as a predefined dictionary on this tenant is not created;
+  // its engines use the predefined one (matched by the predefined dictionary's name, see reusePredefined in dlp-dictionaries.json)
+  const reused = {};
   for (const d of template.dlpDictionaries || []) {
+    const pats = (d.reusePredefined || []).map(x => new RegExp(x, 'i'));
+    if (!pats.length) continue;
+    const hit = dicts.find(x => !x.custom && pats.some(re => re.test(String(x.name || '')) || re.test(String(x.nameL10nTag || ''))));
+    if (hit) {
+      reused[d.name] = hit; dictIds[d.name] = hit.id;
+      eng.record({ category: 'DLP Dictionary', name: d.name, action: 'NO_CHANGE', id: hit.id, note: `Zscaler's predefined dictionary "${hit.name}" is used instead of creating ${d.name}.` });
+    }
+  }
+  // Custom dictionaries (FWK-21)
+  for (const d of (template.dlpDictionaries || []).filter(x => !reused[x.name])) {
     const body = { name: d.name, description: `${d.description} Source: ${d.source ? d.source.title + ' ' + d.source.url : 'n/a'}`,
       dictionaryType: 'PATTERNS_AND_PHRASES', customPhraseMatchType: d.customPhraseMatchType || 'MATCH_ANY_CUSTOM_PHRASE_PATTERN_DICTIONARY',
       patterns: (d.patterns || []).map(p => ({ action: 'PATTERN_COUNT_TYPE_UNIQUE', pattern: p })),
