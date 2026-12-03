@@ -5,7 +5,7 @@
  *                              tenant offers for each (read with /webApplicationRules/{type}/availableActions, cached per session)
  */
 'use strict';
-const { CAC_APPS } = require('../templates');
+const { CAC_APPS, WORKSPACE_APP_ACTIONS } = require('../templates');
 
 const VERB = /^(ALLOW|DENY|BLOCK|CAUTION|ISOLATE)_(.+)$/;
 // When ZIA lists no actions for an app (seen on ZTH for CLAUDE_AI), the whole-app actions of its type are offered instead;
@@ -13,7 +13,8 @@ const VERB = /^(ALLOW|DENY|BLOCK|CAUTION|ISOLATE)_(.+)$/;
 const WHOLE_APP = {
   AI_ML: ['ALLOW_AI_ML_WEB_USE', 'CAUTION_AI_ML_WEB_USE', 'DENY_AI_ML_WEB_USE', 'ISOLATE_AI_ML_WEB_USE'],   // upload controls are not offered for these apps
   SOCIAL_NETWORKING: ['ALLOW_SOCIAL_NETWORKING_VIEW', 'CAUTION_SOCIAL_NETWORKING_VIEW', 'BLOCK_SOCIAL_NETWORKING_VIEW', 'ISOLATE_SOCIAL_NETWORKING_VIEW', 'ALLOW_SOCIAL_NETWORKING_POST', 'BLOCK_SOCIAL_NETWORKING_POST'],
-  FILE_SHARE: ['ALLOW_FILE_SHARE_VIEW', 'DENY_FILE_SHARE_VIEW', 'ALLOW_FILE_SHARE_UPLOAD', 'DENY_FILE_SHARE_UPLOAD']
+  FILE_SHARE: ['ALLOW_FILE_SHARE_VIEW', 'DENY_FILE_SHARE_VIEW', 'ALLOW_FILE_SHARE_UPLOAD', 'DENY_FILE_SHARE_UPLOAD'],
+  WEBMAIL: ['ALLOW_WEBMAIL_VIEW', 'CAUTION_WEBMAIL_VIEW', 'BLOCK_WEBMAIL_VIEW', 'ALLOW_WEBMAIL_ATTACHMENT_SEND', 'BLOCK_WEBMAIL_ATTACHMENT_SEND', 'ALLOW_WEBMAIL_SEND', 'BLOCK_WEBMAIL_SEND']
 };
 const list = (r) => (Array.isArray(r) ? r : (r && (r.list || r.items)) || []);
 
@@ -50,8 +51,11 @@ function register(app, requireAuth, { v2 }) {
       // what the rule is created with by default on this tenant: the first set if ZIA offers all of it, else the fallback set
       const ok = (set) => set && set.length && set.every(x => actions.includes(x));
       const defaults = ok(a.actions) ? a.actions : ok(a.fallbackActions) ? a.fallbackActions : (a.actions || []).filter(x => actions.includes(x));
+      // v2.12: what the intake's Microsoft 365 / Google Workspace answer sets for this app (only actions the tenant offers)
+      const workspace = {};
+      for (const [ws, map] of Object.entries(WORKSPACE_APP_ACTIONS)) if (map[a.app]) { const w = map[a.app].filter(x => actions.includes(x)); if (w.length) workspace[ws] = w; }
       out.push({ app: a.app, label: a.label, key: `cloudAppControl:${a.key}`, type: a.type, defaults, optional: !a.actions, fromTenant, error,
-        operations: operations(actions, a.type) });
+        operations: operations(actions, a.type), workspace });
     }
     const data = { apps: out };
     st.cacApps = { at: Date.now(), data };

@@ -78,7 +78,10 @@
       "source": {
         "title": "NARA CUI Registry and marking guidance",
         "url": "https://www.archives.gov/cui/registry/category-list"
-      }
+      },
+      "reusePredefined": [
+        "^CUI_LEAKAGE$"
+      ]
     },
     "CJI_TERMS": {
       "name": "CJI-Records",

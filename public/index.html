@@ -571,7 +571,11 @@
     .about-list li { padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px; }
     .about-list li strong { display: block; font-weight: 600; }
     .about-list li span { color: var(--text-secondary); font-size: 13px; }
-  </style>
+  .pov-del { background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 2px; opacity: 0.35; border-radius: 4px; flex-shrink: 0; }
+    .sidebar-item:hover .pov-del, .pov-del:focus-visible { opacity: 1; }
+    .pov-del:hover { color: var(--accent-red); background: var(--bg-input); }
+    .pov-del-choice { margin-top: 6px; padding: 6px; border: 1px solid var(--accent-red); border-radius: 6px; font-size: 11px; white-space: normal; background: var(--bg-card); color: var(--text-secondary); cursor: default; }
+    </style>
 </head>
 <body>
   <div id="app"></div>
@@ -643,7 +647,7 @@
     // ========================
     // App Version
     // ========================
-    const APP_VERSION = '2.11.1';
+    const APP_VERSION = '2.12.0';
     const BUILD_DATE = '2026-03-30';
 
     // ========================
@@ -805,7 +809,22 @@
       const [guideTemplate, setGuideTemplate] = useState(null);
       const [pendingOpen, setPendingOpen] = useState(null);
       const [connectPrefill, setConnectPrefill] = useState(null);
-      const refreshPovs = () => api.call('GET', '/v2/povs').then(r => setPovList(r.povs || [])).catch(() => {});
+      const [povArchived, setPovArchived] = useState([]);
+      const [povConfirm, setPovConfirm] = useState(null);   // v2.12: { id, name } of the POV whose delete choice is open in the sidebar
+      const [showArchived, setShowArchived] = useState(false);
+      const refreshPovs = () => { api.call('GET', '/v2/povs').then(r => setPovList(r.povs || [])).catch(() => {}); api.call('GET', '/v2/povs/archived').then(r => setPovArchived(r.archived || [])).catch(() => {}); };
+      // v2.12: archive or delete a POV from the left pane; tenant objects are not touched (clean those up in the Bulk Rule Manager)
+      const removePov = async (id, forever) => {
+        try {
+          await api.call('DELETE', `/v2/povs/${id}${forever ? '?forever=1' : ''}`);
+          setPovConfirm(null);
+          if (activePov && activePov.id === id) setActivePov(null);
+          if (povHomeId === id) { setPovHomeId(null); setActiveModule(auth.connected ? 'start' : null); setStep(auth.connected ? 'start' : 'connect'); }
+          refreshPovs();
+        } catch (e) { setError(e.message); }
+      };
+      const restorePov = async (aid) => { try { await api.call('POST', `/v2/povs/archived/${aid}/restore`); refreshPovs(); } catch (e) { setError(e.message); } };
+      const purgeArchived = async (aid) => { try { await api.call('DELETE', `/v2/povs/archived/${aid}`); setPovConfirm(null); refreshPovs(); } catch (e) { setError(e.message); } };
       useEffect(() => { refreshPovs(); const t = setInterval(refreshPovs, 60000); return () => clearInterval(t); }, [auth.connected]);
       const goPov = (id) => { setError(null); setPovStep(id); setPovReached(r => Math.max(r, POV_STEPS.findIndex(s => s.id === id))); };
       useEffect(() => {
@@ -834,7 +853,7 @@
       const switchModule = (mod) => {
         setError(null);
         // v2.3: the per-product bulk managers are one page now
-        if (['zia-bulk', 'zpa-bulk', 'zdx-bulk'].includes(mod)) { setBulkTab(mod.split('-')[0]); mod = 'bulk'; }
+        if (['zia-bulk', 'zpa-bulk', 'zdx-bulk', 'zcc-bulk'].includes(mod)) { setBulkTab(mod.split('-')[0]); mod = 'bulk'; }
         setActiveModule(mod);
         if (mod === 'zia-wizard') {
           // Reset wizard state so user can run a fresh deployment
@@ -983,13 +1002,27 @@
                   <div key={x.id} className={`sidebar-item ${activeModule === 'pov-home' && povHomeId === x.id ? 'active' : ''}`} data-povitem={x.id} onClick={() => openPovHome(x.id)}
                     style={{paddingLeft:'1.6rem', fontSize:'12px', alignItems:'flex-start', cursor:'pointer'}} title={`${x.tenant && x.tenant.vanity} · prefix ${x.prefix}`}>
                     <span style={{width:'8px', height:'8px', borderRadius:'50%', marginTop:'5px', flexShrink:0, background:(POV_STATUS[x.status] || POV_STATUS.planning).color}}></span>
-                    <div style={{minWidth:0}}>
+                    <div style={{minWidth:0, flex:1}}>
                       <div style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{x.customerName}{activePov && activePov.id === x.id ? ' ●' : ''}</div>
                       <div style={{fontSize:'10px', color: x.quiet ? 'var(--accent-amber)' : 'var(--text-muted)'}}>{(POV_STATUS[x.status] || POV_STATUS.planning).label} · {x.resume || 'not started'} · {ago(x.lastActivityAt)}{x.quiet ? ' · quiet' : ''}</div>
+                      {povConfirm && povConfirm.id === x.id && <PovDeleteChoice name={x.customerName} onArchive={() => removePov(x.id, false)} onDelete={() => removePov(x.id, true)} onCancel={() => setPovConfirm(null)} />}
                     </div>
+                    <button className="pov-del" title="Archive or delete this POV" aria-label={`Archive or delete ${x.customerName}`} data-povdel={x.id}
+                      onClick={e => { e.stopPropagation(); setPovConfirm(povConfirm && povConfirm.id === x.id ? null : { id: x.id }); }}><Icon name="bulk" size={13} /></button>
                   </div>
                 ))}
-                {povsOpen && povList.some(x => x.status === 'closed') && <div className="form-hint" style={{paddingLeft:'1.6rem', fontSize:'10px'}}>{povList.filter(x => x.status === 'closed').map(x => <a key={x.id} href="#" onClick={e => { e.preventDefault(); openPovHome(x.id); }} style={{marginRight:'6px', color:'var(--text-muted)'}}>{x.customerName} (closed)</a>)}</div>}
+                {povsOpen && povList.some(x => x.status === 'closed') && <div className="form-hint" style={{paddingLeft:'1.6rem', fontSize:'10px'}}>{povList.filter(x => x.status === 'closed').map(x => <span key={x.id} style={{marginRight:'8px', whiteSpace:'nowrap'}}><a href="#" onClick={e => { e.preventDefault(); openPovHome(x.id); }} style={{color:'var(--text-muted)'}}>{x.customerName} (closed)</a> <a href="#" title="Archive or delete" data-povdel={x.id} onClick={e => { e.preventDefault(); setPovConfirm({ id: x.id }); }} style={{color:'var(--text-muted)'}}>✕</a></span>)}</div>}
+                {povsOpen && povList.filter(x => x.status === 'closed').map(x => povConfirm && povConfirm.id === x.id && <div key={x.id} style={{paddingLeft:'1.6rem'}}><PovDeleteChoice name={x.customerName} onArchive={() => removePov(x.id, false)} onDelete={() => removePov(x.id, true)} onCancel={() => setPovConfirm(null)} /></div>)}
+                {povsOpen && povArchived.length > 0 && <div className="sidebar-item" data-nav="povarchived" onClick={() => setShowArchived(!showArchived)} style={{paddingLeft:'1.6rem', fontSize:'12px', cursor:'pointer', color:'var(--text-muted)'}}>Archived ({povArchived.length}) <span style={{fontSize:'10px', marginLeft:'4px'}}>{showArchived ? '▾' : '▸'}</span></div>}
+                {povsOpen && showArchived && povArchived.map(a => (
+                  <div key={a.archiveId} data-povarchive={a.archiveId} style={{paddingLeft:'2rem', paddingRight:'0.5rem', fontSize:'11px', marginBottom:'4px'}}>
+                    <div style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', color:'var(--text-secondary)'}} title={`${a.tenant && a.tenant.vanity} · prefix ${a.prefix}`}>{a.customerName}</div>
+                    <div style={{fontSize:'10px', color:'var(--text-muted)'}}>archived {ago(a.archivedAt)}</div>
+                    {povConfirm && povConfirm.id === a.archiveId
+                      ? <div className="pov-del-choice"><div>Delete <strong>{a.customerName}</strong> for good? This cannot be undone.</div><div style={{display:'flex', gap:'4px', marginTop:'4px'}}><button className="btn btn-sm" style={{background:'var(--accent-red)', color:'#fff'}} onClick={() => purgeArchived(a.archiveId)} data-povpurge>Delete forever</button><button className="btn btn-ghost btn-sm" onClick={() => setPovConfirm(null)}>Cancel</button></div></div>
+                      : <div style={{display:'flex', gap:'4px', marginTop:'2px'}}><button className="btn btn-ghost btn-sm" style={{padding:'1px 6px', fontSize:'11px'}} onClick={() => restorePov(a.archiveId)} data-povrestore>Restore</button><button className="btn btn-ghost btn-sm" style={{padding:'1px 6px', fontSize:'11px', color:'var(--accent-red)'}} onClick={() => setPovConfirm({ id: a.archiveId })}>Delete forever</button></div>}
+                  </div>
+                ))}
                 {povsOpen && auth.connected && <div className="sidebar-item" data-nav="newpov" onClick={() => newPov(null)} style={{paddingLeft:'1.6rem', fontSize:'12px', cursor:'pointer'}}><Icon name="plus" size={14} /> New POV</div>}
                 {povsOpen && <div className={`sidebar-item ${activeModule === 'pov-templates' ? 'active' : ''}`} data-nav="povtemplates" onClick={() => switchModule('pov-templates')} style={{paddingLeft:'1.6rem', fontSize:'12px', cursor:'pointer'}}><Icon name="templates" size={14} /> Templates</div>}
               </div>
@@ -1201,6 +1234,7 @@
                     <summary style={{cursor:'pointer', fontWeight:600, fontSize:'14px'}}>Version history</summary>
                     <div style={{marginTop:'0.75rem', lineHeight:1.7}}>
                     <div style={{paddingLeft:'1rem', fontSize:'12px'}}>
+                      <div><strong>v2.12.0</strong> — Import from an existing vendor (Palo Alto, Fortinet, Cisco Secure Access, Netskope): URL categories, custom URL lists, SSL exemptions and firewall rules mapped to Zscaler, checked and reviewed before the dry run. Bulk Rule Manager for Private Access, Digital Experience and Client Connector, like the ZIA one. Client Connector install wizard filled in from the POV (cloud name, domain, policy tokens; Windows MSI and EXE, macOS). Archive, restore and delete POVs from the left pane. News and shopping sites allowed. Microsoft shop or Google shop question. DNS rules only where Zscaler's predefined DNS rules don't already act; predefined DLP dictionaries used before new ones are made.</div>
                       <div><strong>v2.11.1</strong> — Tested live on a Zscaler tenant. Block and caution pages use the tenant's names for the company name and logo switches. A clear message when ZDX refuses a probe address (Zscaler's own sites).</div>
                       <div><strong>v2.11.0</strong> — App catalog for Private Access and Digital Experience: apps are toggles grouped by category instead of a prefilled list. Epic (Hyperspace Web, Web BLOB, Interconnect, Perimeter Authentication…), Oracle Health, MEDITECH, Fujifilm Synapse and Visage PACS, Imprivata, Citrix, Horizon, SAP and apps for the other verticals, each with the vendor's ports and a hint for the customer host to fill in. Each ZDX app gets its own collection with named probes (Epic HSW, Epic Web BLOB). The prefix is three characters from the customer name (Hajny → HAJ). New healthcare profiles: HHS HPH Cybersecurity Performance Goals and 405(d) HICP.</div>
                       <div><strong>v2.10.2</strong> — macOS Client Connector matches Windows: no app profile PAC URL (an old one is cleared), fail-close, DNS exclusion priority and packet capture left at the portal defaults, the same bypass apps, CLI and ZPA re-authentication notice; Windows and macOS share one forwarding profile.</div>
@@ -1278,7 +1312,7 @@
       { id: 'review', label: 'Dry Run' },
       { id: 'done', label: 'Apply & Results' }
     ];
-    const POV_DEFAULT = { scope: null, baseline: null, disabledRules: {}, actionSettings: { policy: {}, rules: {} }, settingOverrides: {}, appActions: {}, cbiProfile: null, sslCertificate: null };
+    const POV_DEFAULT = { scope: null, baseline: null, disabledRules: {}, actionSettings: { policy: {}, rules: {} }, settingOverrides: {}, appActions: {}, migration: null, workspace: null, workspaceSeeded: null, cbiProfile: null, sslCertificate: null };
     const SCOPE_TO_TYPES = {
       urlFiltering: ['urlFiltering'], cloudAppControl: ['cloudAppControl'], fileTypeControl: ['fileTypeControl'], advancedThreatProtection: ['advancedThreatProtection'],
       firewallFiltering: ['firewallFiltering'], dnsSecurity: ['dnsSecurity'], sslInspection: ['sslInspection'], dlpMonitor: ['dlp'], dlpBlock: ['dlp'],
@@ -1305,6 +1339,121 @@
     }
 
     // ---------- §1 Scope ----------
+    // ---------- v2.12: import from an existing vendor (Palo Alto, Fortinet, Cisco Secure Access, Netskope) ----------
+    const VENDORS = {
+      PALO_ALTO: { name: 'Palo Alto Networks (NGFW / Panorama)', accept: '.xml,.txt', how: ['On the firewall or Panorama: Device (or Panorama) › Setup › Operations › Export named configuration snapshot, choose running-config.xml.', 'Upload the XML file. Custom URL categories, URL Filtering profiles, security rules and decryption rules are read. External dynamic lists are not in the file.'] },
+      FORTINET: { name: 'Fortinet FortiGate', accept: '.conf,.txt,.cfg', how: ['On the FortiGate: admin menu › Configuration › Backup, Local PC, with encryption off.', 'Upload the .conf file. Web filter profiles (FortiGuard categories), URL filter tables, SSL/SSH profile exemptions and firewall policies are read.'] },
+      CISCO: { name: 'Cisco Secure Access', accept: '.json,.csv', how: ['With a Secure Access API key: GET /policies/v2/rules (access rules), GET /policies/v2/destinationlists and each list\'s /destinations, and the content categories list, saved as .json files.', 'Or download each destination list as CSV (Resources › Destination Lists). Upload all the files together.'] },
+      NETSKOPE: { name: 'Netskope', accept: '.json,.csv', how: ['REST API v2: GET /api/v2/policy/urllist (URL lists) and GET /api/v2/profiles/customcategories (custom categories), saved as .json.', 'Policies › Real-time Protection › Export › JSON for the rules. Upload all the files together.'] }
+    };
+    const CONF_LABEL = { exact: ['Exact', 'var(--accent-green)'], close: ['Check', 'var(--accent-amber)'], manual: ['Review', 'var(--accent-cyan)'], covered: ['Covered by ATP', 'var(--text-muted)'], none: ['Not mapped', 'var(--accent-red)'] };
+    const SECTION_LABEL = { list: 'Custom URL categories', category: 'URL category actions (filtering profile)', urlRule: 'URL rules', sslRule: 'SSL inspection exemptions', fwRule: 'Cloud Firewall rules', appRule: 'Cloud applications (set by hand)' };
+    function VendorImport({ pov, setPov }) {
+      const [open, setOpen] = useState(!!pov.migration);
+      const [vendor, setVendor] = useState((pov.migration && pov.migration.vendor) || 'PALO_ALTO');
+      const [files, setFiles] = useState([]);
+      const [busy, setBusy] = useState(false);
+      const [err, setErr] = useState(null);
+      const [res, setRes] = useState(null);
+      const [dec, setDec] = useState({});
+      const [cats, setCats] = useState(null);
+      const [filter, setFilter] = useState('all');
+      useEffect(() => { if (pov.migration) api.call('GET', '/v2/migrate').then(r => { if (r && r.id === pov.migration.id) { setRes(r); setDec(r.decisions || {}); } else setPov(p => ({ ...p, migration: null })); }).catch(() => {}); }, []);
+      useEffect(() => { if (res && !cats) api.call('GET', '/v2/migrate/zia-categories').then(setCats).catch(() => setCats([])); }, [res]);
+      // decisions are saved shortly after each change; the plan picks them up through pov.migration
+      useEffect(() => {
+        if (!res) return;
+        const t = setTimeout(() => api.call('PUT', '/v2/migrate/decisions', { id: res.id, decisions: dec }).then(r => { setRes(x => (x ? { ...x, preview: r.preview } : x)); setPov(p => ({ ...p, migration: { id: res.id, vendor: res.vendor, rev: Date.now() } })); }).catch(e => setErr(e.message)), 500);
+        return () => clearTimeout(t);
+      }, [JSON.stringify(dec)]);
+      const readFiles = async (list) => {
+        setErr(null);
+        const arr = Array.from(list || []);
+        const total = arr.reduce((n, f) => n + f.size, 0);
+        if (total > 35 * 1024 * 1024) { setErr('The files are larger than 35 MB together. Export only the device group or vsys the POV covers.'); return; }
+        setFiles(await Promise.all(arr.map(f => f.text().then(text => ({ name: f.name, text })))));
+      };
+      const run = async () => {
+        setBusy(true); setErr(null);
+        try { const r = await api.call('POST', '/v2/migrate/parse', { vendor, files }); setRes(r); setDec({}); setPov(p => ({ ...p, migration: { id: r.id, vendor: r.vendor, rev: Date.now() } })); }
+        catch (e) { setErr(e.message); }
+        setBusy(false);
+      };
+      const clear = async () => { try { await api.call('DELETE', '/v2/migrate'); } catch (e) {} setRes(null); setDec({}); setFiles([]); setPov(p => ({ ...p, migration: null })); };
+      const row = (r) => ({ ...r, ...(dec[r.id] || {}) });
+      const setRow = (r, patch) => setDec(d => ({ ...d, [r.id]: { ...(d[r.id] || {}), ...patch } }));
+      const rows = res ? res.rows.map(row) : [];
+      const shown = rows.filter(r => filter === 'all' || (filter === 'kept' ? r.include : filter === 'review' ? ['close', 'manual', 'none'].includes(r.confidence) : true));
+      const kept = rows.filter(r => r.include).length;
+      const pv = res && res.preview;
+      return (
+        <div className="card" style={{border:'1px dashed var(--border)', marginBottom:'1rem'}} data-vendorimport>
+          <label style={{display:'flex', gap:'8px', alignItems:'center', fontWeight:600, cursor:'pointer'}}>
+            <input type="checkbox" checked={open} onChange={e => { setOpen(e.target.checked); if (!e.target.checked && res) clear(); }} data-importtoggle />
+            Import from an existing vendor
+          </label>
+          <div className="form-hint" style={{marginTop:'2px'}}>Bring the customer's current URL categories, custom URL lists, SSL inspection exemptions and firewall rules from their old vendor's export. Every item is mapped to Zscaler, checked and shown for review before anything goes into the plan.</div>
+          {open && (<div style={{marginTop:'0.75rem'}}>
+            <div style={{display:'flex', gap:'8px', flexWrap:'wrap', alignItems:'center'}}>
+              <select value={vendor} onChange={e => { setVendor(e.target.value); setFiles([]); }} style={{maxWidth:'320px'}} data-importvendor>
+                {Object.entries(VENDORS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
+              </select>
+              <input type="file" multiple accept={VENDORS[vendor].accept} onChange={e => readFiles(e.target.files)} data-importfiles />
+              <button className="btn btn-primary btn-sm" onClick={run} disabled={busy || !files.length} data-importrun>{busy ? <><span className="spinner"></span> Reading…</> : 'Read and map'}</button>
+              {res && <button className="btn btn-ghost btn-sm" onClick={clear} data-importclear>Remove import</button>}
+            </div>
+            <ul className="form-hint" style={{margin:'6px 0 0', paddingLeft:'1.2rem'}}>{VENDORS[vendor].how.map((h, i) => <li key={i}>{h}</li>)}</ul>
+            {files.length > 0 && !res && <div className="form-hint">{files.length} file(s): {files.map(f => f.name).join(', ')}</div>}
+            {err && <div className="alert alert-danger"><span>{err}</span></div>}
+            {res && (<>
+              <div style={{display:'flex', gap:'6px', flexWrap:'wrap', margin:'0.75rem 0 0.25rem'}} data-importsummary>
+                <span className="form-hint" style={{margin:0}}>{res.summary.files.map(f => f.name).join(', ')} · {res.summary.rows} items:</span>
+                {Object.entries(CONF_LABEL).map(([k, [l, c]]) => res.summary[k] ? <span key={k} className="badge" style={{border:`1px solid ${c}`, color:c, background:'transparent'}}>{res.summary[k]} {l}</span> : null)}
+                <span className="badge badge-category">{kept} kept</span>
+              </div>
+              {(res.summary.warnings || []).map((w, i) => <div key={i} className="alert alert-warning"><span>{w}</span></div>)}
+              {(res.checks || []).map((c, i) => <div key={i} className={`alert ${c.level === 'error' ? 'alert-danger' : c.level === 'warn' ? 'alert-warning' : 'alert-info'}`}><span>{c.text}</span></div>)}
+              <div className="ab-seg" style={{margin:'6px 0'}}>{[['all', 'All'], ['review', 'Needs a look'], ['kept', 'Kept']].map(([k, l]) => <button key={k} className={filter === k ? 'on-default' : ''} onClick={() => setFilter(k)}>{l}</button>)}</div>
+              <div style={{maxHeight:'460px', overflowY:'auto', border:'1px solid var(--border)', borderRadius:'6px', padding:'6px'}}>
+                {Object.keys(SECTION_LABEL).map(sec => { const list = shown.filter(r => r.section === sec); if (!list.length) return null; return (
+                  <div key={sec} style={{marginBottom:'0.6rem'}} data-importsection={sec}>
+                    <div style={{fontWeight:600, fontSize:'12px', color:'var(--accent-cyan)', margin:'4px 0'}}>{SECTION_LABEL[sec]} ({list.length})</div>
+                    <table className="diff-table" style={{tableLayout:'fixed', width:'100%'}}><thead><tr><th style={{width:'34px'}}></th><th style={{width:'24%'}}>From {VENDORS[res.vendor] ? VENDORS[res.vendor].name.split(' (')[0] : res.vendor}</th><th>In Zscaler</th><th style={{width:'96px'}}>Match</th></tr></thead><tbody>
+                      {list.map(r => (
+                        <tr key={r.id} data-importrow={r.id}>
+                          <td><input type="checkbox" checked={!!r.include} disabled={r.section === 'appRule' || (r.confidence === 'none' && !(r.ids || []).length && sec !== 'list')} onChange={e => setRow(r, { include: e.target.checked })} /></td>
+                          <td style={{fontSize:'12px', overflow:'hidden', textOverflow:'ellipsis'}} title={r.title}><strong>{r.title}</strong><div className="form-hint" style={{margin:0}}>{r.source}</div></td>
+                          <td style={{fontSize:'12px'}}>
+                            {sec === 'category' && !r.listKey && r.confidence !== 'covered' ? (
+                              <div style={{display:'flex', gap:'6px', flexWrap:'wrap', alignItems:'center'}}>
+                                <select value={(r.ids || [])[0] || ''} onChange={e => setRow(r, { ids: e.target.value ? [e.target.value] : [], include: !!e.target.value })} style={{maxWidth:'220px', fontSize:'12px'}} data-importcat={r.id}>
+                                  <option value="">Not mapped</option>
+                                  {(r.ids || []).length > 1 && <option value={r.ids[0]}>{r.target}</option>}
+                                  {(cats || []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                </select>
+                                {(r.ids || []).length > 1 && <span className="form-hint" style={{margin:0}}>{r.target}</span>}
+                                <select value={r.action || 'BLOCK'} onChange={e => setRow(r, { action: e.target.value })} style={{width:'110px', fontSize:'12px'}} data-importaction={r.id}>
+                                  {['BLOCK', 'CAUTION', 'ISOLATE', 'ALLOW'].map(a => <option key={a} value={a}>{a[0] + a.slice(1).toLowerCase()}</option>)}
+                                </select>
+                              </div>) : r.target}
+                            {r.note && <div className="form-hint" style={{margin:'2px 0 0'}}>{r.note}</div>}
+                          </td>
+                          <td><span className="badge" style={{border:`1px solid ${CONF_LABEL[r.confidence][1]}`, color:CONF_LABEL[r.confidence][1], background:'transparent', fontSize:'10px'}}>{CONF_LABEL[r.confidence][0]}</span></td>
+                        </tr>))}
+                    </tbody></table>
+                  </div>); })}
+              </div>
+              {pv && <div className="alert alert-info" style={{display:'block', marginTop:'0.5rem'}} data-importpreview>
+                <strong>Added to the plan:</strong> {pv.customCategories.length} custom URL categor{pv.customCategories.length === 1 ? 'y' : 'ies'} · {pv.urlFiltering.length} URL rule(s) · {pv.sslInspection.length} SSL exemption(s) · {pv.firewallFiltering.length} firewall rule(s).
+                <div className="form-hint" style={{margin:'4px 0 0'}}>Imported URL rules go first in URL Filtering (they carry the customer's own decisions), SSL exemptions above Inspect-Remaining, firewall rules after the POV's. All are named <code>PREFIX-MIG-…</code>, appear on the Rules step and in the dry run, and Undo removes them.</div>
+                {(pv.notes || []).map((n, i) => <div key={i} className="form-hint" style={{margin:'2px 0 0'}}>{n}</div>)}
+              </div>}
+            </>)}
+          </div>)}
+        </div>
+      );
+    }
+
     function ScopeStep({ meta, pov, setPov, licensing, onNext, onBack, nextLabel }) {
       const scope = pov.scope || Object.fromEntries(meta.scopeItems.map(i => [i.key, i.default]));
       const groupOf = (key) => Object.entries(meta.exclusiveGroups).find(([, keys]) => keys.includes(key));
@@ -1358,6 +1507,7 @@
         <div className="card" data-step="scope">
           <div className="card-header"><h2>{meta.copy.scope.title}</h2><p>{meta.copy.scope.intro}</p></div>
           {!licensing && <div className="form-hint" style={{marginBottom:'0.75rem'}}><span className="spinner"></span> Checking what this tenant is licensed for…</div>}
+          <VendorImport pov={pov} setPov={setPov} />
           <h3 style={{fontSize:'13px', margin:'0.5rem 0'}}>Data protection and sandbox</h3>
           <div className="form-hint" style={{marginBottom:'6px'}}>{meta.copy.scope.exclusiveNote}</div>
           {rows(['dlpMonitor', 'dlpBlock'])}
@@ -1483,7 +1633,7 @@
       useEffect(() => {
         let gone = false;
         setTpl(null);
-        api.call('POST', '/v2/zia/generate', { baseline: pov.baseline, scope: pov.scope, prefix }).then(t => { if (!gone) setTpl(t); }).catch(e => setError(e.message));
+        api.call('POST', '/v2/zia/generate', { baseline: pov.baseline, scope: pov.scope, prefix, migration: pov.migration || null }).then(t => { if (!gone) setTpl(t); }).catch(e => setError(e.message));
         return () => { gone = true; };
       }, [key]);
       const disabled = pov.disabledRules || {};
@@ -1502,6 +1652,20 @@
       const [cacApps, setCacApps] = useState(null);
       useEffect(() => { if (pov.scope && pov.scope.cloudAppControl !== false) api.call('GET', '/v2/zia/cac-apps').then(setCacApps).catch(e => setCacApps({ apps: [], error: e.message })); }, []);
       const setAppActions = (app, acts) => setPov(p => { const a = { ...(p.appActions || {}) }; if (acts === null) delete a[app]; else a[app] = acts; return { ...p, appActions: a }; });
+      // v2.12: apply the intake's Microsoft 365 / Google Workspace answer once per answer (the SE can still change each app)
+      useEffect(() => {
+        if (!cacApps || !cacApps.apps || !pov.workspace || pov.workspaceSeeded === pov.workspace) return;
+        setPov(p => {
+          const a = { ...(p.appActions || {}) };
+          for (const app of cacApps.apps) {
+            const before = p.workspaceSeeded && app.workspace && app.workspace[p.workspaceSeeded];
+            if (before && JSON.stringify(a[app.app]) === JSON.stringify(before)) delete a[app.app];   // undo the previous answer's seed
+            const want = app.workspace && app.workspace[p.workspace];
+            if (want && !a[app.app]) a[app.app] = want;
+          }
+          return { ...p, appActions: a, workspaceSeeded: p.workspace };
+        });
+      }, [cacApps, pov.workspace]);
       const effective = (g, r) => {
         const rc = choices.rules[r.key]; if (rc) return rc;
         const pc = choices.policy[g.type]; if (pc === 'ALLOW' || pc === 'BLOCK') return pc;
@@ -1732,7 +1896,7 @@
       const [confirmed, setConfirmed] = useState(false);
       const [keep, setKeep] = useState([]);
       const body = () => ({ baseline: pov.baseline, scope: pov.scope, prefix, disabledRules: pov.disabledRules, actionSettings: pov.actionSettings,
-        settingOverrides: pov.settingOverrides, appActions: pov.appActions || {}, cbiProfile: pov.cbiProfile, sslCertificate: pov.sslCertificate });
+        settingOverrides: pov.settingOverrides, appActions: pov.appActions || {}, migration: pov.migration || null, cbiProfile: pov.cbiProfile, sslCertificate: pov.sslCertificate });
       const run = async () => { setBusy(true); setError(null); setPlan(null); try { setPlan(await api.call('POST', '/v2/zia/plan', body())); } catch (e) { setError('Dry run failed: ' + e.message); } setBusy(false); };
       useEffect(() => { run(); }, []);
       const apply = async () => {
@@ -2353,7 +2517,7 @@
     };
 
     // v2.3 guided POV: Readiness → Build the POV (scope) → Customer intake → Client Connector → Internet Access → Private Access → Digital Experience → Dry run & apply
-    const GUIDE_DEFAULT = { customerName: '', prefix: '', prefixEdited: false, domain: '', presetId: 'HEALTHCARE', baseline: 'HIPAA', scope: { zia: true, zpa: true, zdx: true, aiguard: false } };
+    const GUIDE_DEFAULT = { customerName: '', prefix: '', prefixEdited: false, domain: '', presetId: 'HEALTHCARE', baseline: 'HIPAA', workspace: 'MICROSOFT', scope: { zia: true, zpa: true, zdx: true, aiguard: false } };
     const GUIDE_PRODUCTS = [
       { id: 'zia', icon: '🌐', name: 'Zscaler Internet Access', desc: 'URL filtering, cloud app control, SSL inspection, threat protection, DLP, firewall and DNS policies from a baseline framework.' },
       { id: 'zpa', icon: '🔒', name: 'Zscaler Private Access', desc: 'App Connector group and provisioning key, application segments for the internal domain and common apps, access / timeout / inspection / isolation policies.' },
@@ -2410,6 +2574,15 @@
       );
     }
 
+    // v2.12: what the intake's suite answer changes (Cloud App Control per-app rules and the ZDX predefined apps)
+    const WORKSPACE_HINT = {
+      MICROSOFT: 'Outlook on the web, OneDrive and Microsoft Copilot are allowed (uploads included); other webmail stays blocked. ZDX starts with the Microsoft 365 probes.',
+      GOOGLE: 'Gmail, Google Drive and Gemini are allowed (uploads included); other webmail stays blocked. ZDX starts with the Google Workspace probes.',
+      BOTH: 'Both suites are allowed: Outlook on the web and Gmail, OneDrive and Google Drive, Copilot and Gemini. ZDX starts with both sets of probes.',
+      NONE: 'No suite is sanctioned: all webmail stays blocked and file sharing and AI apps follow the category rules.'
+    };
+    const WORKSPACE_ZDX = { MICROSOFT: /OUTLOOK|SHAREPOINT|ONEDRIVE|MICROSOFT_TEAMS|TEAMS|MICROSOFT_LOGIN|OFFICE/i, GOOGLE: /GOOGLE|GMAIL/i };
+    const workspaceZdx = (ws) => (a) => { const k = `${a.provider} ${a.label || a.name || ''}`; return (ws === 'MICROSOFT' || ws === 'BOTH') && WORKSPACE_ZDX.MICROSOFT.test(k) || (ws === 'GOOGLE' || ws === 'BOTH') && WORKSPACE_ZDX.GOOGLE.test(k); };
     function IntakePanel({ meta, g, setG, presets, onNext, onBack, busy }) {
       const set = (patch) => setG(prev => ({ ...prev, ...patch }));
       const setName = (name) => setG(prev => ({ ...prev, customerName: name, prefix: prev.prefixEdited ? prev.prefix : suggestPrefix(name) }));
@@ -2445,6 +2618,14 @@
                 <div className="form-hint" style={{marginTop:'4px'}}>{p.appCount} private apps · {p.zdxCount} ZDX apps</div>
               </div>
             ))}
+          </div>
+          <div className="form-group" data-intakeworkspace>
+            <label className="form-label">Microsoft shop or Google shop?</label>
+            <div className="ab-seg">
+              {[['MICROSOFT', 'Microsoft 365'], ['GOOGLE', 'Google Workspace'], ['BOTH', 'Both'], ['NONE', 'Neither']].map(([v, l]) => (
+                <button key={v} className={(g.workspace || 'MICROSOFT') === v ? 'on-default' : ''} onClick={() => set({ workspace: v })} data-workspace={v}>{l}</button>))}
+            </div>
+            <div className="form-hint">{WORKSPACE_HINT[g.workspace || 'MICROSOFT']}</div>
           </div>
           {(g.scope.zia || g.scope.aiguard) && (() => {
             // v2.7: the one place the POV's compliance profile is chosen; Internet Access, AI Guard, the test kit and the reports all use it
@@ -2498,7 +2679,7 @@
       const [busy, setBusy] = useState(false);
       useEffect(() => { api.call('GET', '/v2/intake/presets').then(setPresets).catch(() => {}); }, []);
       useEffect(() => {
-        const t = setTimeout(() => api.call('POST', '/v2/intake', { customerName: g.customerName, domain: DOMAIN_OK(g.domain) ? g.domain : '', presetId: g.presetId, baseline: g.baseline, products: g.scope }).catch(() => {}), 800);
+        const t = setTimeout(() => api.call('POST', '/v2/intake', { customerName: g.customerName, domain: DOMAIN_OK(g.domain) ? g.domain : '', presetId: g.presetId, baseline: g.baseline, workspace: g.workspace || 'MICROSOFT', products: g.scope }).catch(() => {}), 800);
         return () => clearTimeout(t);
       }, [JSON.stringify(g)]);
 
@@ -2550,6 +2731,8 @@
           if (g.scope.zia && pov.baseline !== g.baseline) {
             setPov(prev => ({ ...prev, baseline: g.baseline, fromIntake: true, disabledRules: { 'firewallFiltering:Default-Block-All': true }, actionSettings: { policy: {}, rules: {} }, settingOverrides: {} }));
           }
+          // v2.12: the suite answer is applied to the per-app rules when the Rules step reads the tenant's actions
+          if (g.scope.zia) setPov(prev => ({ ...prev, workspace: g.workspace || 'MICROSOFT' }));
           next();
         } catch (e) { setError(e.message); }
         setBusy(false);
@@ -2608,12 +2791,14 @@
           {wizardKey && g.scope.zdx && visited.has('zdx') && (preset || payloads.zdx) && (
             <div style={show('zdx')} data-guide="zdx">
               <ZdxWizard key={wizardKey} setError={setError}
-                guided={{ custom: (preset && preset.zdxApps) || [], predefined: (preset && preset.zdxPredefined) || [], saved: payloads.zdx || (T && T.zdx) || null, vertical: g.presetId, domain: g.domain, onBack: back, nextLabel, onNext: (pl) => { setPayloads(p => ({ ...p, zdx: pl })); next(); } }} />
+                guided={{ custom: (preset && preset.zdxApps) || [], predefined: (preset && preset.zdxPredefined) || [], workspace: g.workspace || 'MICROSOFT', saved: payloads.zdx || (T && T.zdx) || null, vertical: g.presetId, domain: g.domain, onBack: back, nextLabel, onNext: (pl) => { setPayloads(p => ({ ...p, zdx: pl })); next(); } }} />
             </div>
           )}
           {stage === 'run' && (<>
             {pwNote}
             <GuidedRun g={g} prefix={prefix} pov={pov} payloads={payloads} stages={stages} go={go} setError={setError} onReport={onReport} onBack={back} />
+            {/* v2.12: after the apply, the install commands for the test machines (Re-read picks up the app profiles just created) */}
+            <ZccInstallQuick setError={setError} compact />
           </>)}
         </div>
       );
@@ -2627,7 +2812,7 @@
       const [confirmed, setConfirmed] = useState(false);
       const [, tick] = useState(0);
       useEffect(() => { const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, []);
-      const ziaPayload = () => ({ baseline: pov.baseline, scope: pov.scope, prefix, disabledRules: pov.disabledRules, actionSettings: pov.actionSettings, settingOverrides: pov.settingOverrides, appActions: pov.appActions || {}, cbiProfile: pov.cbiProfile, sslCertificate: pov.sslCertificate });
+      const ziaPayload = () => ({ baseline: pov.baseline, scope: pov.scope, prefix, disabledRules: pov.disabledRules, actionSettings: pov.actionSettings, settingOverrides: pov.settingOverrides, appActions: pov.appActions || {}, migration: pov.migration || null, cbiProfile: pov.cbiProfile, sslCertificate: pov.sslCertificate });
       const steps = [
         payloads.zcc.windows && { key: 'zccWin', product: 'zcc', stage: 'zcc', label: 'Client Connector (Windows)', platform: 'windows', payload: payloads.zcc.windows },
         payloads.zcc.macos && { key: 'zccMac', product: 'zcc', stage: 'zcc', label: 'Client Connector (macOS)', platform: 'macos', payload: payloads.zcc.macos },
@@ -2749,6 +2934,93 @@
     }
 
     // v2.3: one Bulk Rule Manager for ZIA, ZPA and ZDX
+    // v2.12: Private Access, Digital Experience and Client Connector bulk managers that work like the ZIA one: every object, by type
+    const BULK_PRODUCT = { zpa: 'Private Access', zdx: 'Digital Experience', zcc: 'Client Connector' };
+    function BulkManagerAll({ product, prefix, setError }) {
+      const [inv, setInv] = useState(null);
+      const [loadingInv, setLoadingInv] = useState(false);
+      const [filter, setFilter] = useState('');
+      const [onlyMine, setOnlyMine] = useState(false);
+      const [sel, setSel] = useState({});
+      const [plan, setPlan] = useState(null);
+      const [done, setDone] = useState(null);
+      const [busy, setBusy] = useState(false);
+      const [ackOthers, setAckOthers] = useState(false);
+      const load = async () => {
+        setLoadingInv(true); setPlan(null); setDone(null); setSel({}); setAckOthers(false);
+        try { setInv(await api.call('GET', `/v2/bulk/${product}/objects`)); } catch (e) { setError(e.message); setInv({ groups: [], errors: [e.message], notes: [] }); }
+        setLoadingInv(false);
+      };
+      const k = (o) => `${o.kind}:${o.id}`;
+      const shown = (o) => (!filter || `${o.name} ${o.detail || ''}`.toLowerCase().includes(filter.toLowerCase())) && (!onlyMine || o.mine);
+      const all = inv ? inv.groups.flatMap(g => g.items) : [];
+      const chosen = all.filter(o => sel[k(o)]);
+      const others = chosen.filter(o => !o.mine);
+      const toggle = (o, on) => { setPlan(null); setSel(s => ({ ...s, [k(o)]: on })); };
+      const setGroup = (g, on) => { setPlan(null); setSel(s => { const n = { ...s }; g.items.filter(o => o.deletable !== false && shown(o)).forEach(o => { n[k(o)] = on; }); return n; }); };
+      const selectAllShown = () => { setPlan(null); setSel(s => { const n = { ...s }; all.filter(o => o.deletable !== false && shown(o)).forEach(o => { n[k(o)] = true; }); return n; }); };
+      const body = (extra) => ({ items: chosen.map(o => ({ kind: o.kind, id: o.id })), includeOthers: others.length > 0 && ackOthers, ...extra });
+      const preview = async () => { setBusy(true); setDone(null); try { setPlan(await api.call('POST', `/v2/bulk/${product}/delete`, body({ dryRun: true }))); } catch (e) { setError(e.message); } setBusy(false); };
+      const run = async () => { setBusy(true); try { const r = await api.call('POST', `/v2/bulk/${product}/delete`, body({ planId: plan.planId })); setDone(r); setPlan(null); setSel({}); setInv(await api.call('GET', `/v2/bulk/${product}/objects`).catch(() => inv)); } catch (e) { setError(e.message); } setBusy(false); };
+      const mark = { DELETE: 'var(--accent-red)', DELETED: 'var(--accent-green)', DETACH: 'var(--accent-amber)', DETACHED: 'var(--accent-green)', BLOCKED: 'var(--accent-amber)', SKIPPED: 'var(--text-muted)', FAILED: 'var(--accent-red)' };
+      return (
+        <div className="card" data-step={`bulk-${product}`} data-bulkall={product}>
+          <div className="card-header"><h2>{BULK_PRODUCT[product]} Bulk Rule Manager</h2>
+            <p>Every rule and object in this tenant's {BULK_PRODUCT[product]}, by type. Search, select, preview and delete in one go; deletes run in the order {BULK_PRODUCT[product]} needs. Objects not named <code>{prefix || 'PREFIX'}-…</code> are marked and need one more confirmation.</p></div>
+          {!inv && !loadingInv && <div style={{textAlign:'center', padding:'1.5rem'}}><button className="btn btn-primary" onClick={load} data-bulkload={product}>📥 Load all {BULK_PRODUCT[product]} objects</button>{product === 'zcc' && <div className="form-hint">Reads app profiles for every platform, forwarding profiles and trusted networks (about 7 Client Connector API calls).</div>}</div>}
+          {loadingInv && <div style={{padding:'1.5rem', textAlign:'center'}}><span className="spinner"></span> Reading {BULK_PRODUCT[product]}…</div>}
+          {inv && !loadingInv && (<>
+            {(inv.errors || []).map((e, i) => <div key={i} className="alert alert-warning"><span>{e}</span></div>)}
+            {(inv.notes || []).map((n, i) => <div key={i} className="form-hint" style={{marginTop:0}}>{n}</div>)}
+            <div style={{display:'flex', gap:'8px', alignItems:'center', margin:'0.5rem 0', flexWrap:'wrap'}}>
+              <input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter by name (e.g. the prefix, Epic, Default…)" style={{flex:1, minWidth:'200px'}} data-bulkfilter />
+              <label style={{display:'flex', gap:'6px', alignItems:'center', fontSize:'12px'}}><input type="checkbox" checked={onlyMine} onChange={e => setOnlyMine(e.target.checked)} data-bulkonlymine /> Only <code>{prefix || 'PREFIX'}-</code> objects</label>
+              <button className="btn btn-ghost btn-sm" onClick={selectAllShown} data-bulkselectall>Select all {filter || onlyMine ? 'matching' : ''}</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => { setPlan(null); setSel({}); }}>Deselect all</button>
+              <button className="btn btn-ghost btn-sm" onClick={load}>🔄 Refresh</button>
+              <span className="form-hint" style={{margin:0}} data-bulkcount>{chosen.length} selected</span>
+            </div>
+            <div style={{maxHeight:'520px', overflowY:'auto', border:'1px solid var(--border)', borderRadius:'var(--radius)', padding:'8px'}}>
+              {inv.groups.map(g => { const vis = g.items.filter(shown); if (!vis.length) return null; const del = vis.filter(o => o.deletable !== false); const allOn = del.length > 0 && del.every(o => sel[k(o)]); return (
+                <div key={g.kind} style={{marginBottom:'0.75rem'}} data-bulkgroup={g.kind}>
+                  <label style={{display:'flex', gap:'8px', alignItems:'center', fontWeight:600, fontSize:'13px', color:'var(--accent-cyan)', marginBottom:'4px'}}>
+                    <input type="checkbox" checked={allOn} disabled={!del.length} onChange={e => setGroup(g, e.target.checked)} data-bulkgroupcheck={g.kind} />
+                    {g.label} ({del.length} deletable{vis.length - del.length ? `, ${vis.length - del.length} built-in` : ''})
+                  </label>
+                  {vis.map(o => (
+                    <div key={k(o)} style={{display:'flex', alignItems:'center', gap:'8px', padding:'5px 8px', background: sel[k(o)] ? 'var(--accent-red-dim)' : 'var(--bg-input)', borderRadius:'4px', marginBottom:'2px', fontSize:'12px', opacity: o.deletable === false ? 0.6 : 1}} data-bulkitem={k(o)}>
+                      <input type="checkbox" checked={!!sel[k(o)]} disabled={o.deletable === false} onChange={e => toggle(o, e.target.checked)} />
+                      <span style={{flex:1, fontFamily:'IBM Plex Mono, monospace', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}} title={o.name}>{o.name}</span>
+                      {!o.mine && o.deletable !== false && <span className="badge badge-risk" title="Not named with the POV prefix">not wizard</span>}
+                      <span style={{color:'var(--text-muted)', fontSize:'11px', maxWidth:'45%', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}} title={o.why || o.detail}>{o.why || o.detail}{o.usedBy && o.usedBy.length ? ` · used by ${o.usedBy.length}` : ''}</span>
+                    </div>))}
+                </div>); })}
+              {!inv.groups.length && <div className="form-hint">Nothing found in {BULK_PRODUCT[product]}.</div>}
+            </div>
+            {chosen.length > 0 && others.length > 0 && <label className="alert alert-warning" style={{display:'flex', gap:'8px', alignItems:'flex-start', marginTop:'0.75rem'}} data-bulkackothers>
+              <input type="checkbox" checked={ackOthers} onChange={e => { setPlan(null); setAckOthers(e.target.checked); }} />
+              <span>{others.length} selected object{others.length > 1 ? 's were' : ' was'} not created by the wizard ({others.slice(0, 4).map(o => o.name).join(', ')}{others.length > 4 ? '…' : ''}). Tick to delete {others.length > 1 ? 'them' : 'it'} too.</span></label>}
+            {chosen.length > 0 && <div className="btn-group"><button className="btn btn-primary" onClick={preview} disabled={busy || (others.length > 0 && !ackOthers)} data-bulkpreview>{busy && !plan ? <><span className="spinner"></span> Checking…</> : `Preview delete of ${chosen.length}`}</button></div>}
+            {plan && (
+              <div className="alert alert-danger" style={{display:'block', marginTop:'0.75rem'}} data-bulkplan>
+                <strong>Preview: {plan.results.filter(r => r.action === 'DELETE').length} to delete{plan.results.some(r => r.action === 'BLOCKED') ? `, ${plan.results.filter(r => r.action === 'BLOCKED').length} held back` : ''}</strong>
+                {(plan.issues || []).map((i, n) => <div key={n} style={{fontSize:'12px', marginTop:'4px'}}>⚠ {i.object} is still used by {i.blockedBy}. {i.fix}</div>)}
+                <table className="diff-table" style={{marginTop:'6px'}}><thead><tr><th>Step</th><th>Type</th><th>Name</th><th>Note</th></tr></thead><tbody>
+                  {plan.results.map((r, n) => <tr key={n}><td style={{color: mark[r.action] || 'inherit', fontWeight:600}}>{r.action}</td><td>{r.label}</td><td style={{fontFamily:'IBM Plex Mono, monospace', fontSize:'12px'}}>{r.name}</td><td style={{fontSize:'12px'}}>{r.error || ''}</td></tr>)}</tbody></table>
+                <div style={{marginTop:'8px', display:'flex', gap:'8px'}}>
+                  <button className="btn btn-sm" style={{background:'var(--accent-red)', color:'#fff'}} onClick={run} disabled={busy || !plan.results.some(r => r.action === 'DELETE' || r.action === 'DETACH')} data-bulkrun>{busy ? <><span className="spinner"></span> Deleting…</> : '⚠ Delete now (cannot be undone)'}</button>
+                  <button className="btn btn-ghost btn-sm" onClick={() => setPlan(null)}>Cancel</button>
+                </div>
+              </div>)}
+            {done && (
+              <div className="alert" style={{display:'block', marginTop:'0.75rem', background:'var(--bg-input)'}} data-bulkdone>
+                <strong>Done:</strong> {done.results.filter(r => r.action === 'DELETED').length} deleted{done.results.some(r => r.action === 'FAILED') ? `, ${done.results.filter(r => r.action === 'FAILED').length} failed` : ''}{done.results.some(r => r.action === 'BLOCKED' || r.action === 'SKIPPED') ? `, ${done.results.filter(r => r.action === 'BLOCKED' || r.action === 'SKIPPED').length} held back` : ''}
+                {done.results.filter(r => r.error).map((r, n) => <div key={n} style={{fontSize:'12px', color: r.action === 'FAILED' ? 'var(--accent-red)' : 'var(--text-secondary)'}}>{r.action} {r.label} {r.name}: {r.error}</div>)}
+              </div>)}
+          </>)}
+        </div>
+      );
+    }
     function BulkHub({ meta, prefix, setError, loading, setLoading, initialTab }) {
       const [tab, setTab] = useState(initialTab || 'zia');
       return (
@@ -2756,14 +3028,13 @@
           <div className="card" style={{padding:'0.75rem 1rem', marginBottom:'1rem'}}>
             <h2 style={{fontSize:'16px', margin:'0 0 0.5rem'}}>🗑️ Bulk Rule Manager</h2>
             <div style={{display:'flex', gap:'6px', flexWrap:'wrap'}}>
-              {[['zia', '🌐 Internet Access'], ['zpa', '🔒 Private Access'], ['zdx', '📈 Digital Experience']].map(([k, l]) => (
+              {[['zia', '🌐 Internet Access'], ['zpa', '🔒 Private Access'], ['zdx', '📈 Digital Experience'], ['zcc', '💻 Client Connector']].map(([k, l]) => (
                 <button key={k} className={`btn btn-sm ${tab === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(k)} data-bulktab={k}>{l}</button>
               ))}
             </div>
           </div>
           {tab === 'zia' && <BulkDeleteStep setError={setError} loading={loading} setLoading={setLoading} />}
-          {tab === 'zpa' && meta && <BulkManagerV2 key="zpa" product="zpa" prefix={prefix} meta={meta} setError={setError} />}
-          {tab === 'zdx' && meta && <BulkManagerV2 key="zdx" product="zdx" prefix={prefix} meta={meta} setError={setError} />}
+          {tab !== 'zia' && <BulkManagerAll key={tab} product={tab} prefix={prefix} setError={setError} />}
         </div>
       );
     }
@@ -2773,6 +3044,19 @@
     // ========================
     const POV_STATUS = { planning: { label: 'Planning', color: 'var(--accent-blue)' }, built: { label: 'Built', color: 'var(--accent-purple)' }, testing: { label: 'Testing', color: 'var(--accent-amber)' }, 'wrapping-up': { label: 'Wrapping up', color: 'var(--accent-cyan)' }, closed: { label: 'Closed', color: 'var(--text-muted)' } };
     const ago = (iso) => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+    // v2.12: the delete choice shown under a POV in the left pane
+    function PovDeleteChoice({ name, onArchive, onDelete, onCancel }) {
+      return (
+        <div className="pov-del-choice" onClick={e => e.stopPropagation()} data-povdelchoice>
+          <div>Remove <strong>{name}</strong>? Archive keeps it (restore any time). Delete removes it for good. Tenant objects are not touched; clean them up in the Bulk Rule Manager.</div>
+          <div style={{display:'flex', gap:'4px', marginTop:'6px', flexWrap:'wrap'}}>
+            <button className="btn btn-ghost btn-sm" onClick={onArchive} data-povarchivebtn>Archive</button>
+            <button className="btn btn-sm" style={{background:'var(--accent-red)', color:'#fff'}} onClick={onDelete} data-povdeletebtn>Delete forever</button>
+            <button className="btn btn-ghost btn-sm" onClick={onCancel}>Cancel</button>
+          </div>
+        </div>
+      );
+    }
     const StatusPill = ({ status }) => { const s = POV_STATUS[status] || POV_STATUS.planning; return <span className="badge" style={{background:'transparent', border:`1px solid ${s.color}`, color: s.color}} data-povstatus={status}>{s.label}</span>; };
     const sameTenant = (a, b) => a && b && String(a.vanity || '').toLowerCase() === String(b.vanity || '').toLowerCase() && String(a.cloud || 'production').toLowerCase() === String(b.cloud || 'production').toLowerCase();
     const ledgerCounts = (ledger) => (ledger || []).reduce((c, e) => { c[e.action] = (c[e.action] || 0) + 1; return c; }, {});
@@ -3659,6 +3943,84 @@
       );
     }
 
+    // ---------- v2.12: Client Connector install wizard, filled from the tenant and the POV ----------
+    function ZccInstallQuick({ setError, compact }) {
+      const [ctx, setCtx] = useState(null);
+      const [v, setV] = useState({ cloudName: '', userDomain: '', windowsToken: '', macToken: '', strictEnforcement: false });
+      const [names, setNames] = useState({ msi: '', exe: '', macos: '' });
+      const [out, setOut] = useState(null);
+      const [tab, setTab] = useState('windowsMsi');
+      const load = () => {
+        setCtx(null); setOut(null);
+        api.call('GET', '/v2/zcc/install/context').then(c => {
+          setCtx(c);
+          setV(x => ({ ...x, cloudName: c.cloudName || '', userDomain: c.userDomain || '', windowsToken: c.windows.suggested || '', macToken: c.macos.suggested || '' }));
+        }).catch(e => setCtx({ error: e.message, windows: { tokens: [] }, macos: { tokens: [] }, notes: [], domains: [] }));
+      };
+      useEffect(load, []);
+      const set = (patch) => { setOut(null); setV(x => ({ ...x, ...patch })); };
+      const build = async () => { try { setOut(await api.call('POST', '/v2/zcc/install/build-all', { values: v, installerNames: names })); } catch (e) { setError(e.message); } };
+      const tokenPick = (plat, key) => {
+        const c = ctx && ctx[plat];
+        return (
+          <select value={v[key]} onChange={e => set({ [key]: e.target.value })} data-installtoken={plat}>
+            <option value="">No policy token (users pick their profile at sign-in)</option>
+            {((c && c.tokens) || []).map(t => <option key={t.id} value={t.policyToken}>{t.name}{t.mine ? ' (this POV)' : ''}{t.active ? '' : ' (inactive)'} · {t.policyToken}</option>)}
+          </select>);
+      };
+      const TABS = [['windowsMsi', 'Windows MSI'], ['windowsExe', 'Windows EXE'], ['macos', 'macOS']];
+      const cur = out && out[tab];
+      return (
+        <div className="card" data-installquick>
+          <div className="card-header" style={{display:'flex', justifyContent:'space-between', gap:'8px'}}>
+            <div><h2>Install Client Connector</h2><p>The install commands for this POV, filled in from the tenant: the cloud name, the customer's domain and the policy token of the POV's app profile. Check the values, then copy a command or download the script that runs next to the installer.</p></div>
+            <button className="btn btn-ghost btn-sm" onClick={load}>↻ Re-read</button>
+          </div>
+          {!ctx && <div className="form-hint"><span className="spinner"></span> Reading the cloud name, domains and app profiles…</div>}
+          {ctx && (<>
+            {ctx.error && <div className="alert alert-warning"><span>{ctx.error}</span></div>}
+            {(ctx.notes || []).map((n, i) => <div key={i} className="alert alert-warning"><span>{n}</span></div>)}
+            {[ctx.windows, ctx.macos].some(x => x && x.error) && <div className="alert alert-warning"><span>App profiles could not be read{[ctx.windows, ctx.macos].find(x => x && x.rateLimitedUntil) ? ' (Client Connector API limit reached; try again later)' : ''}: {(ctx.windows.error || ctx.macos.error)}</span></div>}
+            <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(240px, 1fr))', gap:'10px'}}>
+              <div className="form-group"><label className="form-label">Cloud name <code>CLOUDNAME</code></label>
+                <select value={v.cloudName} onChange={e => set({ cloudName: e.target.value })} data-installcloud>
+                  <option value="">Not set</option>{['zscaler', 'zscalertwo', 'zscalerthree', 'zscloud', 'zscalerbeta', 'zscalerten', 'zscalergov'].map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <div className="form-hint">{ctx.cloudRaw ? <>From the tenant: <code>{ctx.cloudRaw}</code></> : 'Could not be read from the tenant.'}</div></div>
+              <div className="form-group"><label className="form-label">User domain <code>USERDOMAIN</code></label>
+                <input type="text" list="zccDomains" value={v.userDomain} onChange={e => set({ userDomain: e.target.value.trim().toLowerCase() })} placeholder="hospital.org" data-installdomain />
+                <datalist id="zccDomains">{(ctx.domains || []).map(d => <option key={d} value={d} />)}</datalist>
+                <div className="form-hint">The domain users sign in with (SAML NameID). Skips the domain prompt at enrollment.</div></div>
+              <div className="form-group"><label className="form-label">Windows policy token</label>{tokenPick('windows', 'windowsToken')}</div>
+              <div className="form-group"><label className="form-label">macOS policy token</label>{tokenPick('macos', 'macToken')}</div>
+            </div>
+            <label style={{display:'flex', gap:'8px', alignItems:'center', fontSize:'13px', margin:'4px 0 8px'}}>
+              <input type="checkbox" checked={v.strictEnforcement} onChange={e => set({ strictEnforcement: e.target.checked })} data-installstrict />
+              Strict enforcement: block internet until the user enrolls (needs the cloud name and a policy token; uninstall any older Client Connector first)
+            </label>
+            {!compact && <details style={{marginBottom:'8px'}}><summary style={{cursor:'pointer', fontSize:'12px'}}>Installer file names (optional)</summary>
+              <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(240px, 1fr))', gap:'8px', marginTop:'6px'}}>
+                <input type="text" value={names.msi} onChange={e => { setOut(null); setNames({ ...names, msi: e.target.value }); }} placeholder="Zscaler-windows-4.5.0-x64.msi" />
+                <input type="text" value={names.exe} onChange={e => { setOut(null); setNames({ ...names, exe: e.target.value }); }} placeholder="Zscaler-windows-4.5.0-installer-x64.exe" />
+                <input type="text" value={names.macos} onChange={e => { setOut(null); setNames({ ...names, macos: e.target.value }); }} placeholder="Zscaler-osx-4.5.0-installer.app" />
+              </div></details>}
+            <div className="btn-group" style={{marginTop:0}}><button className="btn btn-primary" onClick={build} data-installbuildall>Build the install commands</button></div>
+            {out && (<>
+              <div className="ab-seg" style={{marginBottom:'8px'}}>{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on-default' : ''} onClick={() => setTab(k)} data-installtab={k}>{l}{out[k] && !out[k].ok ? ' ⚠' : ''}</button>)}</div>
+              {cur.issues.map((i, k) => <div key={k} className={`alert ${i[0] === 'ERROR' ? 'alert-danger' : 'alert-warning'}`}><span>{i[0] === 'ERROR' ? '✕' : '⚠'} {i[1]}</span></div>)}
+              <div className="form-label">Command {tab === 'macos' ? '(Terminal, in the folder with the installer)' : '(administrator command prompt, in the folder with the installer)'}</div>
+              <pre style={{whiteSpace:'pre-wrap', wordBreak:'break-all', fontSize:'12px', background:'var(--bg-input)', padding:'8px', borderRadius:'6px'}} data-installcmdall={tab}>{cur.command}</pre>
+              <div style={{display:'flex', gap:'8px', flexWrap:'wrap'}}>
+                <button className="btn btn-ghost btn-sm" onClick={() => { try { navigator.clipboard.writeText(cur.command); } catch (e) {} }}>Copy command</button>
+                {cur.script && <button className="btn btn-success btn-sm" onClick={() => download(cur.script.name, cur.script.content, 'text/plain')} data-installscript={tab}>⬇ {cur.script.name}</button>}
+              </div>
+              <div className="form-hint">{tab === 'macos' ? 'Put install-zcc.command next to the .app installer and double-click it (it asks for the administrator password).' : 'Put the .bat next to the installer and run it; it asks for administrator rights and writes an install log.'}</div>
+            </>)}
+          </>)}
+        </div>
+      );
+    }
+
     // ---------- Client Connector devices, one-time passwords, install builder (10) ----------
     function ZccDevicesInstall({ setError }) {
       const [devices, setDevices] = useState(null);
@@ -3699,6 +4061,7 @@
       };
       return (
         <div data-step="zcc-devices">
+          <ZccInstallQuick setError={setError} />
           <div className="card" data-devices>
             <div className="card-header" style={{display:'flex', justifyContent:'space-between'}}>
               <div><h2>Enrolled devices</h2><p>Devices registered to Client Connector. Issue a one-time password to let one user turn off a service or uninstall without sharing the profile password. One-time passwords are shown here only and never logged.</p></div>
@@ -3719,7 +4082,7 @@
             </>)}
           </div>
           <div className="card" data-installer>
-            <div className="card-header"><h2>Install Client Connector</h2><p>Build the exact install command for a test machine, checked before you run it. Download a script to run next to the installer (Windows .bat runs as administrator; macOS .command asks for the admin password). Passwords are masked on screen but included in the script.</p></div>
+            <div className="card-header"><h2>Advanced install options</h2><p>Every installer option, for anything the install wizard above does not set. Build the exact install command for a test machine, checked before you run it. Download a script to run next to the installer (Windows .bat runs as administrator; macOS .command asks for the admin password). Passwords are masked on screen but included in the script.</p></div>
             <div style={{display:'flex', gap:'8px', flexWrap:'wrap', marginBottom:'0.75rem'}}>
               <div className="ab-seg">
                 <button className={platform === 'windows' ? 'on-default' : ''} onClick={() => { setPlatform('windows'); setValues({}); }} data-plat="windows">🪟 Windows</button>
@@ -6135,6 +6498,11 @@
         t.predefined.forEach(x => { p[x.provider] = { ...(p[x.provider] || {}), on: true, web: x.web !== false, cloudpath: !!x.cloudpath }; });
         // v2.3 guided: the customer intake preset adds its segment's apps on top of the template
         if (guided) (guided.predefined || []).forEach(prov => { if (p[prov]) p[prov] = { ...p[prov], on: true }; });
+        // v2.12: the intake's suite answer picks the Microsoft 365 or Google Workspace probes (a Google shop drops the Microsoft ones)
+        if (guided && guided.workspace) {
+          if (guided.workspace === 'GOOGLE' || guided.workspace === 'NONE') cat.predefined.filter(workspaceZdx('MICROSOFT')).forEach(a => { p[a.provider] = { ...p[a.provider], on: false }; });
+          cat.predefined.filter(workspaceZdx(guided.workspace)).forEach(a => { p[a.provider] = { ...p[a.provider], on: true }; });
+        }
         // v2.4: a resumed POV or a template brings back exactly the apps chosen before (once, on the first load)
         const sv = guided && guided.saved && !seededZdx.current ? guided.saved : null;
         if (sv) {
