@@ -1,8 +1,11 @@
 # Changelog
 
-## v2.0.0 → v2.12.2 — 2026-10-19 to 2026-12-03
+## v2.0.0 → v2.12.3 — 2026-10-19 to 2026-12-03
 
-Release notes for the whole 2.x line: [docs/release-notes/v2.12.2.md](docs/release-notes/v2.12.2.md).
+Release notes for the whole 2.x line: [docs/release-notes/v2.12.3.md](docs/release-notes/v2.12.3.md).
+
+### 2.12.3
+- **ZCC bulk** (`v2/bulk.js`): app profile → forwarding profile link read from `onNetPolicy.id` (listByCompany has no `forwardingProfileId`); trusted networks record forwarding profiles with `predefinedTnAll` (`allTrustedBy`), shown in the detail and in the error when ZCC answers `{success:"false", errorCode:"3221"}`; delete errors carry ZCC's error code. Verified live: a ZPOVTEST trusted network could not be deleted while "MAC" used all trusted networks and was deleted once that was off (MAC restored identically).
 
 ### 2.12.2
 - **Default firewall rule for block-all** (`useDefaultRules` on the POV and the ZIA payload → `resolveForTenant(…, { useDefaultRules })`): `rule-coverage.js` returns `offer` (shown in the dry run) and, with the option on, `defaultUpdates`; block-all is recorded as `COVERED` and `template.defaultRuleUpdates` makes the engine PUT the default rule with the new action, with `UPDATE` / `NO_CHANGE` in the ledger and an undo PUT of the previous rule. The SSL path exists but is off (`SSL_DEFAULT_EDITABLE = false`): live, ZIA returns 400 "Cannot edit Default SSL_TLS Inspection rule action". UI: `DefaultRulesToggle` on the Rules step, `DefaultRuleOffer` in the dry run (classic and guided).

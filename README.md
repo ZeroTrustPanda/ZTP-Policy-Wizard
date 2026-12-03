@@ -1,4 +1,4 @@
-# 🐼 ZeroTrustPanda — ZTP Policy Wizard v2.12.2
+# 🐼 ZeroTrustPanda — ZTP Policy Wizard v2.12.3
 
 Proof-of-value automation for Zscaler SEs: Zscaler Internet Access (ZIA), Zscaler Client Connector (ZCC), Zscaler Private Access (ZPA) and Zscaler Digital Experience (ZDX), all with one set of OneAPI (ZIdentity) client credentials.
 
@@ -8,9 +8,9 @@ No Node.js, no npm, nothing to install. Click your download, unzip it, and doubl
 
 | Computer | Download (click to download) |
 |---|---|
-| **Mac with Apple silicon (M1–M4)** | [**ZTP-Wizard-2.12.2-macos-arm64.zip**](https://github.com/ZeroTrustPanda/ZTP-Policy-Wizard/raw/standalone/standalone/release/ZTP-Wizard-2.12.2-macos-arm64.zip) |
-| Windows 10/11 (64-bit) | [ZTP-Wizard-2.12.2-windows-x64.zip](https://github.com/ZeroTrustPanda/ZTP-Policy-Wizard/raw/standalone/standalone/release/ZTP-Wizard-2.12.2-windows-x64.zip) |
-| Intel Mac | [ZTP-Wizard-2.12.2-macos-x64.zip](https://github.com/ZeroTrustPanda/ZTP-Policy-Wizard/raw/standalone/standalone/release/ZTP-Wizard-2.12.2-macos-x64.zip) |
+| **Mac with Apple silicon (M1–M4)** | [**ZTP-Wizard-2.12.3-macos-arm64.zip**](https://github.com/ZeroTrustPanda/ZTP-Policy-Wizard/raw/standalone/standalone/release/ZTP-Wizard-2.12.3-macos-arm64.zip) |
+| Windows 10/11 (64-bit) | [ZTP-Wizard-2.12.3-windows-x64.zip](https://github.com/ZeroTrustPanda/ZTP-Policy-Wizard/raw/standalone/standalone/release/ZTP-Wizard-2.12.3-windows-x64.zip) |
+| Intel Mac | [ZTP-Wizard-2.12.3-macos-x64.zip](https://github.com/ZeroTrustPanda/ZTP-Policy-Wizard/raw/standalone/standalone/release/ZTP-Wizard-2.12.3-macos-x64.zip) |
 
 The wizard starts on `http://127.0.0.1:3000` (or the next free port), opens your browser, and keeps your API credentials on your computer. Logs go to `ZTP-Wizard/logs` in your home folder.
 
@@ -18,11 +18,11 @@ The wizard starts on `http://127.0.0.1:3000` (or the next free port), opens your
 - **Mac:** right-click `ZTP-Wizard` → *Open* → *Open*. If macOS still refuses, run `xattr -d com.apple.quarantine ZTP-Wizard` in the unzipped folder. If it then reports "killed", also run `codesign --force --sign - ZTP-Wizard`.
 - **Windows:** SmartScreen → *More info* → *Run anyway*.
 
-These are the same features as the v2.12.2 server version on `main`. The UI is compiled ahead of time, with React and fonts built in, so it works without reaching any CDN; only the Zscaler API calls need the network.
+These are the same features as the v2.12.3 server version on `main`. The UI is compiled ahead of time, with React and fonts built in, so it works without reaching any CDN; only the Zscaler API calls need the network.
 
-**Release notes (2.0 → 2.12.2):** [docs/release-notes/v2.12.2.md](docs/release-notes/v2.12.2.md) · **Change log:** [CHANGELOG.md](CHANGELOG.md) · **Releases:** [GitHub releases](https://github.com/ZeroTrustPanda/ZTP-Policy-Wizard/releases)
+**Release notes (2.0 → 2.12.3):** [docs/release-notes/v2.12.3.md](docs/release-notes/v2.12.3.md) · **Change log:** [CHANGELOG.md](CHANGELOG.md) · **Releases:** [GitHub releases](https://github.com/ZeroTrustPanda/ZTP-Policy-Wizard/releases)
 
-## What's in 2.x (2.0 → 2.12.2)
+## What's in 2.x (2.0 → 2.12.3)
 
 - **App catalog, three-letter prefix, healthcare profiles (2.11):**
   - ZPA and ZDX apps are toggles by category instead of a prefilled list: Epic (Hyperspace Web, Web BLOB…), Oracle Health, MEDITECH, Synapse and Visage PACS, Imprivata, Citrix, Horizon, SAP and more, with the vendor's ports and a hint for each customer host. Each ZDX app gets its own collection and named probes (Epic HSW, Epic Web BLOB).
@@ -320,6 +320,7 @@ The DLP module uses a **dictionary-first** approach:
 
 | Version | Changes |
 |---------|---------|
+| **2.12.3** | Client Connector Bulk Rule Manager: forwarding profiles still used by an app profile are shown and blocked (no more "rejected" deletes); a trusted network refused because a forwarding profile uses all trusted networks is explained. |
 | **2.12.2** | Option on the Rules step: on a tenant whose default firewall rule allows, set it to Block/Drop instead of creating a block-everything-else rule. Undo puts the previous action back. (The default SSL rule's action can't be changed by API.) |
 | **2.12.1** | Firewall, SSL inspection and sandbox rules are checked against the tenant's predefined and default rules: a rule that only repeats what the tenant already does is not created (the dry run says which tenant rule does it). Block-QUIC always stays. |
 | **2.12.0** | Import from Palo Alto, Fortinet, Cisco Secure Access or Netskope; Bulk Rule Manager for ZPA, ZDX and Client Connector; Client Connector install wizard filled from the POV; archive / delete POVs; news and shopping allowed; Microsoft or Google shop; DNS rules only where predefined ones don't act; predefined DLP dictionaries first. |

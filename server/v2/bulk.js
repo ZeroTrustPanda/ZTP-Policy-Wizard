@@ -120,6 +120,10 @@ async function zdxRemove({ zdx, logger }, items, { dryRun }) {
 const DEVICE_TYPES = [[3, 'Windows'], [4, 'macOS'], [1, 'iOS'], [2, 'Android'], [5, 'Linux']];
 const ZCC_DEFAULT = (p) => p.isDefault === true || p.defaultPolicy === true || p.isDefaultPolicy === true || /^default( policy)?$/i.test(String(p.name || '').trim());
 const ZCC_LABEL = { appProfile: 'App profile', forwardingProfile: 'Forwarding profile', trustedNetwork: 'Trusted network' };
+// Live 2.12.3: listByCompany has no forwardingProfileId; an app profile names its forwarding profile in onNetPolicy {id, name}.
+// Missing this made the bulk manager delete a forwarding profile still in use, which ZCC refuses with success:false.
+const fwdOf = (p) => { const v = p.onNetPolicy && typeof p.onNetPolicy === 'object' ? p.onNetPolicy.id : (p.forwardingProfileId != null ? p.forwardingProfileId : p.onNetPolicy);
+  return v != null && v !== '' ? String(v) : null; };
 async function zccInventory({ zcc, prefix }) {
   const mine = mineOf(prefix);
   const errors = [], appProfiles = [], fwd = [], trusted = [];
@@ -127,7 +131,7 @@ async function zccInventory({ zcc, prefix }) {
     try {
       for (const p of list(await zcc.getAppProfiles(dt))) {
         const def = ZCC_DEFAULT(p);
-        appProfiles.push({ kind: 'appProfile', id: `${dt}:${p.id}`, name: p.name, mine: mine(p.name), platform: plat, fwdId: p.forwardingProfileId != null ? String(p.forwardingProfileId) : null,
+        appProfiles.push({ kind: 'appProfile', id: `${dt}:${p.id}`, name: p.name, mine: mine(p.name), platform: plat, fwdId: fwdOf(p),
           detail: `${plat} · rule ${p.ruleOrder != null ? p.ruleOrder : '—'}${Number(p.active) ? '' : ' · inactive'}`, deletable: !def, why: def ? 'Default app profile (cannot be deleted)' : null, usedBy: [] });
       }
     } catch (e) { errors.push(`${plat} app profiles: ${e.message}`); if (e.rateLimitedUntil) break; }
@@ -137,17 +141,22 @@ async function zccInventory({ zcc, prefix }) {
       const users = appProfiles.filter(a => a.fwdId === String(f.id));
       fwd.push({ kind: 'forwardingProfile', id: String(f.id), name: f.name, mine: mine(f.name), detail: `Forwarding profile${users.length ? ` · used by ${users.length} app profile(s)` : ''}`,
         deletable: true, usedBy: users.map(u => ({ kind: 'appProfile', label: `${u.platform} app profile`, id: u.id, name: u.name })),
-        trusted: (f.trustedNetworkIds || f.trustedNetworkIdsSelected || []).map(String) });
+        trusted: (f.trustedNetworkIds || f.trustedNetworkIdsSelected || []).map(String), allTrusted: f.predefinedTrustedNetworks === true && f.predefinedTnAll === true });
     }
   } catch (e) { errors.push(`Forwarding profiles: ${e.message}`); }
   try {
     for (const t of list(await zcc.apiCall('GET', '/zcc/papi/public/v1/webTrustedNetwork/listByCompany'))) {
       const users = fwd.filter(f => (f.trusted || []).includes(String(t.id)));
-      trusted.push({ kind: 'trustedNetwork', id: String(t.id), name: t.networkName || t.name, mine: mine(t.networkName || t.name), detail: `Trusted network${users.length ? ` · used by ${users.length} forwarding profile(s)` : ''}`,
-        deletable: true, usedBy: users.map(u => ({ kind: 'forwardingProfile', label: 'Forwarding profile', id: u.id, name: u.name })) });
+      // Live 2.12.3: a forwarding profile set to "all trusted networks" (predefinedTnAll) is not listed per network, but ZCC still
+      // refuses to delete any trusted network while one exists (errorCode 3221). Shown, and explained if the delete fails.
+      const allUsers = fwd.filter(f => f.allTrusted && !users.includes(f));
+      trusted.push({ kind: 'trustedNetwork', id: String(t.id), name: t.networkName || t.name, mine: mine(t.networkName || t.name),
+        detail: `Trusted network${users.length ? ` · used by ${users.length} forwarding profile(s)` : ''}${allUsers.length ? ` · ${allUsers.map(f => `"${f.name}"`).join(', ')} use${allUsers.length > 1 ? '' : 's'} all trusted networks` : ''}`,
+        deletable: true, usedBy: users.map(u => ({ kind: 'forwardingProfile', label: 'Forwarding profile', id: u.id, name: u.name })),
+        allTrustedBy: allUsers.map(f => f.name) });
     }
   } catch (e) { errors.push(`Trusted networks: ${e.message}`); }
-  for (const f of fwd) delete f.trusted;
+  for (const f of fwd) { delete f.trusted; delete f.allTrusted; }
   const groups = [
     { kind: 'appProfile', label: 'App profiles', items: appProfiles },
     { kind: 'forwardingProfile', label: 'Forwarding profiles', items: fwd },
@@ -175,11 +184,17 @@ async function zccRemove({ zcc, logger }, items, { dryRun }) {
     if (needs.length) { failed.add(`${o.kind}:${o.id}`); results.push({ ...row, action: 'SKIPPED', error: `Not deleted because ${needs.map(u => `"${u.name}"`).join(', ')} could not be deleted first.` }); continue; }
     if (dryRun) { results.push({ ...row, action: 'DELETE' }); continue; }
     try {
-      if (o.kind === 'appProfile') await zcc.deleteAppProfile(o.id.split(':')[1]);
-      else if (o.kind === 'forwardingProfile') await zcc.deleteForwardingProfile(o.id);
+      const refused = (r) => r && (r.success === 'false' || r.success === false);
+      const code = (r) => r && r.errorCode ? ` (ZCC error ${r.errorCode})` : '';
+      // the client methods throw on success:false and keep ZCC's answer in e.zccResponse
+      const via = async (fn, why) => { try { await fn(); } catch (e) { if (e.zccResponse) throw new Error(`Client Connector refused the delete${code(e.zccResponse)}${why}`); throw e; } };
+      if (o.kind === 'appProfile') await via(() => zcc.deleteAppProfile(o.id.split(':')[1]), '.');
+      else if (o.kind === 'forwardingProfile') await via(() => zcc.deleteForwardingProfile(o.id), ': it is most likely still the forwarding profile of an app profile. Delete that app profile too, or give it another forwarding profile in Mobile Admin.');
       else {
         const r = await zcc.apiCall('DELETE', `/zcc/papi/public/v1/webTrustedNetwork/${o.id}/delete`);
-        if (r && (r.success === 'false' || r.success === false)) throw new Error('Client Connector rejected the delete (success:false).');
+        if (refused(r)) throw new Error(`Client Connector refused the delete${code(r)}: the trusted network is still in use.${(o.allTrustedBy || []).length
+          ? ` Forwarding profile ${o.allTrustedBy.map(n => `"${n}"`).join(', ')} ${o.allTrustedBy.length > 1 ? 'are' : 'is'} set to use all trusted networks, which keeps every trusted network in use: in Mobile Admin › Forwarding Profiles, select specific trusted networks there instead, then delete again.`
+          : ' Remove it from the forwarding profiles that select it, then delete again.'}`);
       }
       results.push({ ...row, action: 'DELETED' });
       if (logger) logger.log('ZCC_APPLY', { action: 'BULK_DELETE', kind: o.kind, id: o.id, name: o.name });
