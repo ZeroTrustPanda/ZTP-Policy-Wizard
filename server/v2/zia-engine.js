@@ -535,6 +535,30 @@ async function runZia(client, template, { dryRun, logger, cleanup = null }) {
           return { body: { ...body, fileTypes: types }, warning: `${m[1].toUpperCase()} left out (needs ${m[2].trim()}).` };
         } });
   }
+  // v2.12.2 option "use the tenant's default rules": the wizard's catch-all is applied to the policy's default (last) rule instead
+  // of creating a rule just above it. Only the action changes; Undo puts the previous action back.
+  for (const u of template.defaultRuleUpdates || []) {
+    let current;
+    try { current = list(await client.apiCall('GET', u.listPath)).find(x => x.defaultRule); }
+    catch (e) { eng.record({ category: u.category, name: u.name, action: 'FAILED', error: `Could not read the policy: ${e.message}` }); continue; }
+    if (!current) { eng.record({ category: u.category, name: u.name, action: 'SKIPPED', error: 'The tenant has no default rule in this policy.' }); continue; }
+    const want = u.values || { action: sslBody(u.fromRule, current.order, {}).action };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const sub = (cur, w) => (w && typeof w === 'object' && !Array.isArray(w)) ? Object.keys(w).every(k => sub((cur || {})[k], w[k])) : same(cur, w);
+    const changes = Object.keys(want).filter(k => !sub(current[k], want[k]));
+    const note = `Default rule: ${u.from} → ${u.to}, in place of ${u.replaces}.`;
+    if (!changes.length) { eng.record({ category: u.category, name: current.name, action: 'NO_CHANGE', id: current.id, note }); continue; }
+    const det = changes.map(k => ({ field: k, from: short(current[k]), to: short(want[k]) }));
+    if (dryRun) { eng.record({ category: u.category, name: current.name, action: 'UPDATE', id: current.id, changes, details: det, note }); continue; }
+    try {
+      const body = { ...strip(current), ...want };
+      if (want.action && typeof want.action === 'object' && current.action && typeof current.action === 'object') body.action = { ...current.action, ...want.action };
+      await client.apiCall('PUT', `${u.listPath}/${current.id}`, body);
+      eng.wrote = true;
+      eng.undo.push({ op: 'PUT', path: `${u.listPath}/${current.id}`, body: strip(current), label: `${u.category}: ${current.name} (default rule)` });
+      eng.record({ category: u.category, name: current.name, action: 'UPDATE', id: current.id, changes, details: det, note });
+    } catch (e) { eng.record({ category: u.category, name: current.name, action: 'FAILED', error: e.message, changes, note }); }
+  }
   let ztr;   // Zscaler Trusted Resolver gateway (auto-created by Zscaler, natZtrGateway)
   for (const r of P.dnsSecurity || []) {
     let gw = null;

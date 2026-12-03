@@ -124,7 +124,8 @@ function registerV2Routes(app, requireAuth) {
     return { baseline: b.baseline, scope: normalizeScope(b.scope), prefix, disabledRules: b.disabledRules || {}, actionSettings: b.actionSettings || { policy: {}, rules: {} },
       settingOverrides: b.settingOverrides || {}, appActions: (b.appActions && typeof b.appActions === 'object' && !Array.isArray(b.appActions)) ? b.appActions : {}, cbiProfile: b.cbiProfile || null, sslCertificate: b.sslCertificate || null,
       editions: ((v2(session).licensing || {}).editions) || null,
-      migration: b.migration ? require('./routes212').migrationFor(session, b.migration, prefix) : null };
+      migration: b.migration ? require('./routes212').migrationFor(session, b.migration, prefix) : null,
+      useDefaultRules: !!b.useDefaultRules };
   }
 
   app.post('/api/v2/zia/generate', requireAuth, (req, res) => {
@@ -139,7 +140,7 @@ function registerV2Routes(app, requireAuth) {
       if (!lic) { lic = await detectLicensing({ client, zccClient: req.session.zccClient }).catch(() => null); v2(req.session).licensing = lic; }
       const input = genInput(req.body, req.session);
       const template = fw.generate(input);
-      const resolved = await resolveForTenant(client, template, { cbiProfile: input.cbiProfile });
+      const resolved = await resolveForTenant(client, template, { cbiProfile: input.cbiProfile, useDefaultRules: input.useDefaultRules });
       const run = await runZia(client, resolved.template, { dryRun: true, logger, cleanup: {} });
       const planId = rememberPlan(req.session, 'zia', input, tenantSignature(run));
       const shadows = shadow.analyze(run.planned, run.lists, (o) => isOurs(o, input.prefix));
@@ -161,7 +162,7 @@ function registerV2Routes(app, requireAuth) {
       const bad = checkPlan(req.session, 'zia', input, req.body.planId);
       if (bad) return res.status(409).json({ error: bad });
       const template = fw.generate(input);
-      const resolved = await resolveForTenant(client, template, { cbiProfile: input.cbiProfile });
+      const resolved = await resolveForTenant(client, template, { cbiProfile: input.cbiProfile, useDefaultRules: input.useDefaultRules });
       // v2.8: plan again and compare with the reviewed dry run; any change on the tenant in between stops the apply
       const stored = v2(req.session).plans[req.body.planId];
       if (stored && typeof stored === 'object' && stored.tenant) {
