@@ -26,12 +26,21 @@ const FW_DEST_FIELDS = ['destCountries', 'destAddresses', 'destIpGroups', 'destI
   'nwServiceGroups', 'nwApplicationGroups', 'appServices', 'appServiceGroups', 'nwServiceNames', 'customServices'];
 const isBlock = (a) => /^BLOCK/.test(String(a || ''));
 
-function firewall(plan, tenant, notes) {
+function firewall(plan, tenant, notes, opts = {}) {
   const ours = new Set(plan.map(r => r.name));
   const live = tenant.filter(r => !ours.has(r.name));
   const def = live.find(r => r.defaultRule);
   const active = live.filter(r => !r.defaultRule && enabled(r));
-  const defaultBlocks = !!(def && enabled(def) && isBlock(def.action));
+  // v2.12.2 option: the wizard's block-all becomes the tenant's default rule (set to block) instead of a rule of its own
+  const blockAll = plan.find(r => enabled(r) && isBlock(r.action) && !FW_DEST_FIELDS.some(f => has(r[f])) && !has(r.nwApplications) && unscoped(r));
+  const offer = [];
+  let mapped = null;
+  if (blockAll && def && enabled(def) && !isBlock(def.action)) {
+    const to = /^BLOCK/.test(String(blockAll.action)) && blockAll.action !== 'BLOCK' ? blockAll.action : 'BLOCK_DROP';
+    offer.push({ policy: 'Cloud Firewall', rule: blockAll.name, defaultRule: def.name, from: def.action, to });
+    if (opts.useDefaultRules) mapped = { category: 'Cloud Firewall', name: def.name, listPath: '/api/v1/firewallFilteringRules', values: { action: to }, from: def.action, to, replaces: blockAll.name };
+  }
+  const defaultBlocks = !!(def && enabled(def) && (isBlock(def.action) || mapped));
 
   // 1. Predefined block rules that match on apps alone, for everyone
   const appBlockedBy = new Map();
@@ -53,6 +62,7 @@ function firewall(plan, tenant, notes) {
     const conditions = FW_DEST_FIELDS.some(f => has(r[f])) || has(r.nwApplications);
     // Catch-all block: the tenant's default rule already drops what nothing above allows
     if (isBlock(r.action) && !conditions && unscoped(r)) {
+      if (mapped && r === blockAll) { notes.push(`${r.name}: not created; the tenant's ${q(def.name)} is set to ${mapped.to} instead (Undo sets it back to ${mapped.from}).`); return; }
       if (defaultBlocks) { notes.push(`${r.name}: not created; the tenant's ${q(def.name)} already drops everything that no rule above allows.`); return; }
       out.push(r); return;
     }
@@ -71,7 +81,7 @@ function firewall(plan, tenant, notes) {
       notes.push(`${r.name}: ${apps.length - keep.length} of ${apps.length} apps are already blocked by ${who}; the rule keeps ${keep.join(', ')}.`);
       out.push({ ...r, nwApplications: keep }); return;
     }
-    if (r.action === 'ALLOW' && has(r.nwApplications) && !FW_DEST_FIELDS.some(f => has(r[f])) && def && enabled(def) && def.action === 'ALLOW') {
+    if (r.action === 'ALLOW' && has(r.nwApplications) && !FW_DEST_FIELDS.some(f => has(r[f])) && def && enabled(def) && def.action === 'ALLOW' && !mapped) {
       // An allow rule only matters if something below it would block the same traffic
       const apps = new Set(names(r.nwApplications));
       const below = plan.slice(i + 1).filter(b => enabled(b) && isBlock(b.action) && (!has(b.nwApplications) || names(b.nwApplications).some(a => apps.has(a))));
@@ -79,7 +89,7 @@ function firewall(plan, tenant, notes) {
     }
     out.push(r);
   });
-  return { rules: out, summary: { defaultRule: def ? `${def.name}: ${def.action}${enabled(def) ? '' : ' (disabled)'}` : null,
+  return { rules: out, offer, defaultUpdates: mapped ? [mapped] : [], summary: { defaultRule: def ? `${def.name}: ${def.action}${enabled(def) ? '' : ' (disabled)'}` : null,
     predefined: active.filter(r => r.predefined).map(r => `${r.name}: ${r.action}`), broadAllow: broadAllow ? broadAllow.name : null } };
 }
 
@@ -87,18 +97,37 @@ function firewall(plan, tenant, notes) {
 const actType = (a) => (a && typeof a === 'object') ? a.type : (a === 'INSPECT' ? 'DECRYPT' : a);
 const isAny = (cats) => !has(cats) || (cats.length === 1 && cats[0] === 'ANY');
 const SSL_DEST = ['cloudApplications', 'destIpGroups', 'urlCategories', 'urlCategoriesRef', 'platforms', 'deviceTrustLevels'];
+const SSL_DEFAULT_EDITABLE = false;
 const TLS_RANK = (v) => { const m = String(v || '').match(/TLS_1_(\d)/); return m ? Number(m[1]) : 0; };
 
-function ssl(plan, tenant, notes) {
+function ssl(plan, tenant, notes, opts = {}) {
   const ours = new Set(plan.map(r => r.name));
   const live = tenant.filter(r => !ours.has(r.name));
   const def = live.find(r => r.defaultRule);
   const pre = live.filter(r => !r.defaultRule && enabled(r) && r.predefined && unscoped(r));
   const out = [];
+  const offer = [], updates = [];
   for (const r of plan) {
     const type = actType(r.action);
     // a catch-all names ANY explicitly; a rule with its own domains (Copilot) or pinned to the top is never one
     const catchAll = has(r.urlCategories) && isAny(r.urlCategories) && !r.placeFirst && !has(r.copilotDomains) && !has(r.cloudApplications) && !has(r.destIpGroups) && unscoped(r);
+    // v2.12.2 option: the catch-all becomes the tenant's default SSL rule instead of a rule of its own
+    const sameAsDefault = () => {
+      if (!def || actType(def.action) !== type) return false;
+      if (type === 'DO_NOT_DECRYPT') return true;
+      const d = (def.action && def.action.decryptSubActions) || {};
+      return !(TLS_RANK(d.minClientTLSVersion) < TLS_RANK(r.minClientTLS) || TLS_RANK(d.minServerTLSVersion) < TLS_RANK(r.minServerTLS) || d.blockUndecrypt === false);
+    };
+    // Live 2.12.2: ZIA refuses it — PUT on the default SSL rule answers 400 "Cannot edit Default SSL_TLS Inspection rule action".
+    // So SSL catch-alls are never moved onto the default rule; only the firewall one is (see firewall()).
+    if (SSL_DEFAULT_EDITABLE && enabled(r) && catchAll && def && enabled(def) && !sameAsDefault() && !updates.length) {
+      offer.push({ policy: 'SSL Inspection', rule: r.name, defaultRule: def.name, from: actType(def.action), to: type });
+      if (opts.useDefaultRules) {
+        updates.push({ category: 'SSL Inspection', name: def.name, listPath: '/api/v1/sslInspectionRules', fromRule: r, from: actType(def.action), to: type, replaces: r.name });
+        notes.push(`${r.name}: not created; the tenant's ${q(def.name)} is set to ${type === 'DECRYPT' ? 'Inspect' : 'Do Not Inspect'}${type === 'DECRYPT' ? ' with this rule\'s TLS settings' : ''} instead (Undo sets it back).`);
+        continue;
+      }
+    }
     if (enabled(r) && catchAll && def && enabled(def) && actType(def.action) === type) {
       if (type === 'DO_NOT_DECRYPT') { notes.push(`${r.name}: not created; the tenant's ${q(def.name)} already leaves the rest uninspected.`); continue; }
       const d = (def.action && def.action.decryptSubActions) || {};
@@ -118,7 +147,7 @@ function ssl(plan, tenant, notes) {
     }
     out.push(r);
   }
-  return { rules: out, summary: { defaultRule: def ? `${def.name}: ${actType(def.action)}` : null, predefined: pre.map(r => `${r.name}: ${actType(r.action)}`) } };
+  return { rules: out, offer, defaultUpdates: updates, summary: { defaultRule: def ? `${def.name}: ${actType(def.action)}` : null, predefined: pre.map(r => `${r.name}: ${actType(r.action)}`) } };
 }
 
 // ------------------------------------------------------------------------------------------------ Cloud Sandbox
