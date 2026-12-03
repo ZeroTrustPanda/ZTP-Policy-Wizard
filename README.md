@@ -312,7 +312,7 @@ The DLP module uses a **dictionary-first** approach:
 
 | Version | Changes |
 |---------|---------|
-| **2.12.2** | Option on the Rules step: put the catch-alls on the tenant's default rules (Default SSL rule set to Inspect instead of an Inspect-everything-else rule; Default Firewall rule set to Block instead of a Block-everything-else rule). Undo puts the previous action back. |
+| **2.12.2** | Option on the Rules step: on a tenant whose default firewall rule allows, set it to Block/Drop instead of creating a block-everything-else rule. Undo puts the previous action back. (The default SSL rule's action can't be changed by API.) |
 | **2.12.1** | Firewall, SSL inspection and sandbox rules are checked against the tenant's predefined and default rules: a rule that only repeats what the tenant already does is not created (the dry run says which tenant rule does it). Block-QUIC always stays. |
 | **2.12.0** | Import from Palo Alto, Fortinet, Cisco Secure Access or Netskope; Bulk Rule Manager for ZPA, ZDX and Client Connector; Client Connector install wizard filled from the POV; archive / delete POVs; news and shopping allowed; Microsoft or Google shop; DNS rules only where predefined ones don't act; predefined DLP dictionaries first. |
 | **2.11.1** | Tested live: block-page company name and logo switches use the tenant's field names; clear message for ZDX addresses it refuses. |

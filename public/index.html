@@ -1234,7 +1234,7 @@
                     <summary style={{cursor:'pointer', fontWeight:600, fontSize:'14px'}}>Version history</summary>
                     <div style={{marginTop:'0.75rem', lineHeight:1.7}}>
                     <div style={{paddingLeft:'1rem', fontSize:'12px'}}>
-                      <div><strong>v2.12.2</strong> — Option on the Rules step: use the tenant's default rules for the catch-alls. The Default SSL rule is set to Inspect instead of creating an inspect-everything-else rule, and on a tenant whose default firewall rule allows, it is set to Block instead of creating a block-everything-else rule. Undo puts the previous action back.</div>
+                      <div><strong>v2.12.2</strong> — Option on the Rules step: use the tenant's default firewall rule for block-all. On a tenant whose Default Firewall Filtering Rule allows, it is set to Block/Drop instead of creating a block-everything-else rule; Undo puts the previous action back. (ZIA does not let the API change the default SSL rule's action, so Inspect-everything-else stays a rule.)</div>
                       <div><strong>v2.12.1</strong> — Firewall, SSL inspection and sandbox rules are checked against the tenant's predefined and default rules. A rule that only repeats what the tenant already does is not created; the dry run shows it as Already in tenant and names the tenant rule. Block-QUIC always stays at the top.</div>
                       <div><strong>v2.12.0</strong> — Import from an existing vendor (Palo Alto, Fortinet, Cisco Secure Access, Netskope): URL categories, custom URL lists, SSL exemptions and firewall rules mapped to Zscaler, checked and reviewed before the dry run. Bulk Rule Manager for Private Access, Digital Experience and Client Connector, like the ZIA one. Client Connector install wizard filled in from the POV (cloud name, domain, policy tokens; Windows MSI and EXE, macOS). Archive, restore and delete POVs from the left pane. News and shopping sites allowed. Microsoft shop or Google shop question. DNS rules only where Zscaler's predefined DNS rules don't already act; predefined DLP dictionaries used before new ones are made.</div>
                       <div><strong>v2.11.1</strong> — Tested live on a Zscaler tenant. Block and caution pages use the tenant's names for the company name and logo switches. A clear message when ZDX refuses a probe address (Zscaler's own sites).</div>
@@ -1882,15 +1882,15 @@
         </div>
       );
     }
-    // v2.12.2: put the wizard's catch-all rules (inspect everything else, block everything else) on the tenant's default rules
+    // v2.12.2: put the wizard's block-all firewall rule on the tenant's default firewall rule (the default SSL rule's action can't be edited by API)
     function DefaultRulesToggle({ pov, setPov, compact }) {
       const on = !!pov.useDefaultRules;
       const flip = () => setPov({ ...pov, useDefaultRules: !on });
       return (
         <div className="toggle-item" style={{marginTop: compact ? '6px' : '1rem'}} data-defaultrules>
           <label onClick={flip} style={{cursor:'pointer'}}>
-            <strong>Use the tenant's default rules for the catch-alls</strong>
-            <div className="form-hint" style={{margin:0}}>Instead of creating "inspect everything else" (SSL Inspection) or "block everything else" (Cloud Firewall) just above the tenant's default rule, change the default rule's action. One rule fewer in each policy. This edits a rule the wizard did not create: Undo puts the previous action back, but deleting the POV's objects does not.</div>
+            <strong>Use the tenant's default firewall rule for block-all</strong>
+            <div className="form-hint" style={{margin:0}}>When the tenant's Default Firewall Filtering Rule allows, set it to Block/Drop instead of creating a "block everything else" rule just above it (Strict and other profiles with a block-all rule). One rule fewer. This edits a rule the wizard did not create: Undo puts the previous action back, but deleting the POV's objects does not. The default SSL rule can't be changed this way: ZIA does not let the API edit its action.</div>
           </label>
           <div className={`toggle-switch ${on ? 'active' : ''}`} onClick={flip} data-defaultrulestoggle><div className="toggle-knob"></div></div>
         </div>
@@ -1903,7 +1903,7 @@
       const word = (a) => ({ DECRYPT: 'Inspect', DO_NOT_DECRYPT: 'Do Not Inspect', BLOCK_DROP: 'Block/Drop', BLOCK_RESET: 'Block/Reset', BLOCK_ICMP: 'Block/ICMP', ALLOW: 'Allow' }[a] || a);
       return (
         <div className={`alert ${on ? 'alert-info' : 'alert-warning'}`} style={{display:'block'}} data-defaultruleoffer={offer.length}>
-          {on ? <div><strong>Default rules used:</strong></div> : <div><strong>{offer.length === 1 ? 'This rule' : 'These rules'} could be the tenant's default rule instead</strong> (turn on "Use the tenant's default rules for the catch-alls" on the Rules step):</div>}
+          {on ? <div><strong>Default rules used:</strong></div> : <div><strong>{offer.length === 1 ? 'This rule' : 'These rules'} could be the tenant's default rule instead</strong> (turn on "Use the tenant's default firewall rule for block-all" on the Rules step):</div>}
           <ul style={{margin:'4px 0 0'}}>{offer.map((o, i) => <li key={i}>{o.policy}: {on ? <>{o.defaultRule} set from {word(o.from)} to {word(o.to)}, in place of {o.rule}</> : <>{o.rule} → {o.defaultRule} ({word(o.from)} today, would become {word(o.to)})</>}</li>)}</ul>
         </div>
       );

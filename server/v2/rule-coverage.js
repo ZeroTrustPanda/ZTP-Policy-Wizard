@@ -97,6 +97,7 @@ function firewall(plan, tenant, notes, opts = {}) {
 const actType = (a) => (a && typeof a === 'object') ? a.type : (a === 'INSPECT' ? 'DECRYPT' : a);
 const isAny = (cats) => !has(cats) || (cats.length === 1 && cats[0] === 'ANY');
 const SSL_DEST = ['cloudApplications', 'destIpGroups', 'urlCategories', 'urlCategoriesRef', 'platforms', 'deviceTrustLevels'];
+const SSL_DEFAULT_EDITABLE = false;
 const TLS_RANK = (v) => { const m = String(v || '').match(/TLS_1_(\d)/); return m ? Number(m[1]) : 0; };
 
 function ssl(plan, tenant, notes, opts = {}) {
@@ -117,7 +118,9 @@ function ssl(plan, tenant, notes, opts = {}) {
       const d = (def.action && def.action.decryptSubActions) || {};
       return !(TLS_RANK(d.minClientTLSVersion) < TLS_RANK(r.minClientTLS) || TLS_RANK(d.minServerTLSVersion) < TLS_RANK(r.minServerTLS) || d.blockUndecrypt === false);
     };
-    if (enabled(r) && catchAll && def && enabled(def) && !sameAsDefault() && !updates.length) {
+    // Live 2.12.2: ZIA refuses it — PUT on the default SSL rule answers 400 "Cannot edit Default SSL_TLS Inspection rule action".
+    // So SSL catch-alls are never moved onto the default rule; only the firewall one is (see firewall()).
+    if (SSL_DEFAULT_EDITABLE && enabled(r) && catchAll && def && enabled(def) && !sameAsDefault() && !updates.length) {
       offer.push({ policy: 'SSL Inspection', rule: r.name, defaultRule: def.name, from: actType(def.action), to: type });
       if (opts.useDefaultRules) {
         updates.push({ category: 'SSL Inspection', name: def.name, listPath: '/api/v1/sslInspectionRules', fromRule: r, from: actType(def.action), to: type, replaces: r.name });
