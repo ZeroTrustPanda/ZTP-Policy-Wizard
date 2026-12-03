@@ -282,7 +282,7 @@ class ZiaEngine {
   async cleanup({ prefix, keep = [] } = {}) {
     if (!prefix) return;
     const keepSet = new Set(keep);
-    const inPlan = new Set(this.ledger.map(e => `${e.category}|${e.name}`));
+    const inPlan = new Set(this.ledger.filter(e => e.action !== 'COVERED').map(e => `${e.category}|${e.name}`));
     const others = [];
     for (const [listPath, p] of Object.entries(this.rulePaths)) {
       const items = this.cache[listPath] || (await this.get(listPath).catch(() => []));
@@ -404,6 +404,8 @@ const cacBody = (rule, order) => {
 async function runZia(client, template, { dryRun, logger, cleanup = null }) {
   const eng = new ZiaEngine(client, { dryRun, logger });
   const P = template.policies || {};
+  // v2.12.1: rules left out because the tenant's predefined or default rules already do the same (tenant-resolve)
+  for (const c of template.covered || []) eng.record({ category: c.category, name: c.name, action: 'COVERED', note: c.note });
 
   // Custom URL categories the rules reference (created if missing; an existing one is reused as-is)
   const catIds = {};

@@ -1,8 +1,11 @@
 # Changelog
 
-## v2.0.0 → v2.12.0 — 2026-10-19 to 2026-12-03
+## v2.0.0 → v2.12.1 — 2026-10-19 to 2026-12-03
 
-Release notes for the whole 2.x line: [docs/release-notes/v2.12.0.md](docs/release-notes/v2.12.0.md).
+Release notes for the whole 2.x line: [docs/release-notes/v2.12.1.md](docs/release-notes/v2.12.1.md).
+
+### 2.12.1
+- **Rule coverage** (`v2/rule-coverage.js`, called from `tenant-resolve.js`): Cloud Firewall, SSL Inspection and Cloud Sandbox plans are compared with the tenant's enabled, unscoped predefined rules and its default rule. Covered rules are dropped or trimmed; `template.covered` carries them to the engine, which records them as `COVERED` ("Already in tenant") with the tenant rule's name. DNS rules dropped by the 2.12 DNS check are recorded the same way. Cleanup ignores `COVERED` rows, so an older run's copy is still removed. Block-QUIC (`placeFirst`) and the Copilot SSL rule are never treated as covered by a default rule.
 
 ### 2.12.0
 - **Import from an existing vendor** (`v2/migrate/`, `v2/routes212.js`, `VendorImport`): parsers for PAN-OS / Panorama XML (custom URL categories incl. Category Match groups, URL filtering profiles, security and decryption rules, address / service objects), FortiGate backups (URL filter tables, web filter profiles by FortiGuard id, SSL/SSH exemptions, wildcard FQDNs, firewall policies, services, geography addresses), Netskope (URL lists, custom categories, Real-time Protection JSON export) and Cisco Secure Access (Policies API rules, destination lists, content categories, do-not-decrypt lists, destination-list CSV). Category maps for PAN-DB, FortiGuard and name-based maps for Netskope / Cisco against the ZIA category ids, checked against the tenant's list. Review rows with confidence, include and re-point / action decisions; `build()` turns kept rows into custom categories, URL / SSL / firewall rules merged by `frameworks.generate` (`opts.migration`). Engine: imported custom categories are created or updated with their URLs and IP ranges, URL and SSL rules point at the new ids, firewall rules take destination addresses and port ranges. Import kept per session and in the open POV's folder. On a tenant without custom IP ranges (live 400 "Custom IP ranges are not enabled for this organization"), an imported category is created with its hosts and the left-out ranges are listed.

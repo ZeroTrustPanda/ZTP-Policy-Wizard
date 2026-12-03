@@ -1,6 +1,6 @@
 {
   "name": "ztp-policy-wizard",
-  "version": "2.12.0",
+  "version": "2.12.1",
   "description": "Zscaler Template Policy Wizard - ZIA Policy Configuration Tool",
   "main": "server/index.js",
   "scripts": {
