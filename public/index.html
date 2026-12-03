@@ -647,7 +647,7 @@
     // ========================
     // App Version
     // ========================
-    const APP_VERSION = '2.12.1';
+    const APP_VERSION = '2.12.2';
     const BUILD_DATE = '2026-03-30';
 
     // ========================
@@ -1234,6 +1234,7 @@
                     <summary style={{cursor:'pointer', fontWeight:600, fontSize:'14px'}}>Version history</summary>
                     <div style={{marginTop:'0.75rem', lineHeight:1.7}}>
                     <div style={{paddingLeft:'1rem', fontSize:'12px'}}>
+                      <div><strong>v2.12.2</strong> — Option on the Rules step: use the tenant's default firewall rule for block-all. On a tenant whose Default Firewall Filtering Rule allows, it is set to Block/Drop instead of creating a block-everything-else rule; Undo puts the previous action back. (ZIA does not let the API change the default SSL rule's action, so Inspect-everything-else stays a rule.)</div>
                       <div><strong>v2.12.1</strong> — Firewall, SSL inspection and sandbox rules are checked against the tenant's predefined and default rules. A rule that only repeats what the tenant already does is not created; the dry run shows it as Already in tenant and names the tenant rule. Block-QUIC always stays at the top.</div>
                       <div><strong>v2.12.0</strong> — Import from an existing vendor (Palo Alto, Fortinet, Cisco Secure Access, Netskope): URL categories, custom URL lists, SSL exemptions and firewall rules mapped to Zscaler, checked and reviewed before the dry run. Bulk Rule Manager for Private Access, Digital Experience and Client Connector, like the ZIA one. Client Connector install wizard filled in from the POV (cloud name, domain, policy tokens; Windows MSI and EXE, macOS). Archive, restore and delete POVs from the left pane. News and shopping sites allowed. Microsoft shop or Google shop question. DNS rules only where Zscaler's predefined DNS rules don't already act; predefined DLP dictionaries used before new ones are made.</div>
                       <div><strong>v2.11.1</strong> — Tested live on a Zscaler tenant. Block and caution pages use the tenant's names for the company name and logo switches. A clear message when ZDX refuses a probe address (Zscaler's own sites).</div>
@@ -1313,7 +1314,7 @@
       { id: 'review', label: 'Dry Run' },
       { id: 'done', label: 'Apply & Results' }
     ];
-    const POV_DEFAULT = { scope: null, baseline: null, disabledRules: {}, actionSettings: { policy: {}, rules: {} }, settingOverrides: {}, appActions: {}, migration: null, workspace: null, workspaceSeeded: null, cbiProfile: null, sslCertificate: null };
+    const POV_DEFAULT = { scope: null, baseline: null, disabledRules: {}, actionSettings: { policy: {}, rules: {} }, settingOverrides: {}, appActions: {}, migration: null, workspace: null, workspaceSeeded: null, useDefaultRules: false, cbiProfile: null, sslCertificate: null };
     const SCOPE_TO_TYPES = {
       urlFiltering: ['urlFiltering'], cloudAppControl: ['cloudAppControl'], fileTypeControl: ['fileTypeControl'], advancedThreatProtection: ['advancedThreatProtection'],
       firewallFiltering: ['firewallFiltering'], dnsSecurity: ['dnsSecurity'], sslInspection: ['sslInspection'], dlpMonitor: ['dlp'], dlpBlock: ['dlp'],
@@ -1799,6 +1800,7 @@
               </div>
             );
           })}
+          <DefaultRulesToggle pov={pov} setPov={setPov} />
           <div className="btn-group">
             <button className="btn btn-ghost" onClick={onBack}>{backLabel || '← Baseline'}</button>
             <button className="btn btn-primary" onClick={onNext} data-next>{nextLabel || 'Run Dry Run →'}</button>
@@ -1880,9 +1882,36 @@
         </div>
       );
     }
-    function PlanExtras({ plan, keep, onKeep }) {
+    // v2.12.2: put the wizard's block-all firewall rule on the tenant's default firewall rule (the default SSL rule's action can't be edited by API)
+    function DefaultRulesToggle({ pov, setPov, compact }) {
+      const on = !!pov.useDefaultRules;
+      const flip = () => setPov({ ...pov, useDefaultRules: !on });
+      return (
+        <div className="toggle-item" style={{marginTop: compact ? '6px' : '1rem'}} data-defaultrules>
+          <label onClick={flip} style={{cursor:'pointer'}}>
+            <strong>Use the tenant's default firewall rule for block-all</strong>
+            <div className="form-hint" style={{margin:0}}>When the tenant's Default Firewall Filtering Rule allows, set it to Block/Drop instead of creating a "block everything else" rule just above it (Strict and other profiles with a block-all rule). One rule fewer. This edits a rule the wizard did not create: Undo puts the previous action back, but deleting the POV's objects does not. The default SSL rule can't be changed this way: ZIA does not let the API edit its action.</div>
+          </label>
+          <div className={`toggle-switch ${on ? 'active' : ''}`} onClick={flip} data-defaultrulestoggle><div className="toggle-knob"></div></div>
+        </div>
+      );
+    }
+    function DefaultRuleOffer({ plan, pov }) {
+      const offer = (plan && plan.resolved && plan.resolved.defaultRuleOffer) || [];
+      if (!offer.length) return null;
+      const on = pov && pov.useDefaultRules;
+      const word = (a) => ({ DECRYPT: 'Inspect', DO_NOT_DECRYPT: 'Do Not Inspect', BLOCK_DROP: 'Block/Drop', BLOCK_RESET: 'Block/Reset', BLOCK_ICMP: 'Block/ICMP', ALLOW: 'Allow' }[a] || a);
+      return (
+        <div className={`alert ${on ? 'alert-info' : 'alert-warning'}`} style={{display:'block'}} data-defaultruleoffer={offer.length}>
+          {on ? <div><strong>Default rules used:</strong></div> : <div><strong>{offer.length === 1 ? 'This rule' : 'These rules'} could be the tenant's default rule instead</strong> (turn on "Use the tenant's default firewall rule for block-all" on the Rules step):</div>}
+          <ul style={{margin:'4px 0 0'}}>{offer.map((o, i) => <li key={i}>{o.policy}: {on ? <>{o.defaultRule} set from {word(o.from)} to {word(o.to)}, in place of {o.rule}</> : <>{o.rule} → {o.defaultRule} ({word(o.from)} today, would become {word(o.to)})</>}</li>)}</ul>
+        </div>
+      );
+    }
+    function PlanExtras({ plan, keep, onKeep, pov }) {
       if (!plan) return null;
       return (<>
+        <DefaultRuleOffer plan={plan} pov={pov} />
         <LeftoverPanel ledger={plan.ledger || plan.rows} keep={keep} onKeep={onKeep} />
         <ShadowPanel shadow={plan.shadow} />
         {plan.forecast && <div className="form-hint" data-forecast>⏱ {plan.forecast.text}{plan.forecast.fits === false ? ' That is more than this API client has left this hour: the run stops when the budget runs out, and running it again later carries on.' : ''}</div>}
@@ -1897,7 +1926,7 @@
       const [confirmed, setConfirmed] = useState(false);
       const [keep, setKeep] = useState([]);
       const body = () => ({ baseline: pov.baseline, scope: pov.scope, prefix, disabledRules: pov.disabledRules, actionSettings: pov.actionSettings,
-        settingOverrides: pov.settingOverrides, appActions: pov.appActions || {}, migration: pov.migration || null, cbiProfile: pov.cbiProfile, sslCertificate: pov.sslCertificate });
+        settingOverrides: pov.settingOverrides, appActions: pov.appActions || {}, migration: pov.migration || null, useDefaultRules: !!pov.useDefaultRules, cbiProfile: pov.cbiProfile, sslCertificate: pov.sslCertificate });
       const run = async () => { setBusy(true); setError(null); setPlan(null); try { setPlan(await api.call('POST', '/v2/zia/plan', body())); } catch (e) { setError('Dry run failed: ' + e.message); } setBusy(false); };
       useEffect(() => { run(); }, []);
       const apply = async () => {
@@ -1917,7 +1946,7 @@
               <div className="alert alert-warning" style={{display:'block'}} data-planwarnings>{plan.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}</div>
             )}
             {plan.resolved && plan.resolved.cbi && plan.resolved.cbi.name && <div className="form-hint">Isolation profile: {plan.resolved.cbi.name}</div>}
-            <PlanExtras plan={plan} keep={keep} onKeep={setKeep} />
+            <PlanExtras plan={plan} keep={keep} onKeep={setKeep} pov={pov} />
             <LedgerTable ledger={plan.ledger} filterProduct />
             <div className="toggle-item" style={{marginTop:'1rem'}}>
               <label onClick={() => setConfirmed(!confirmed)} style={{cursor:'pointer'}}>I have reviewed this dry run. Apply these changes to ZIA and activate them.</label>
@@ -2813,7 +2842,7 @@
       const [confirmed, setConfirmed] = useState(false);
       const [, tick] = useState(0);
       useEffect(() => { const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, []);
-      const ziaPayload = () => ({ baseline: pov.baseline, scope: pov.scope, prefix, disabledRules: pov.disabledRules, actionSettings: pov.actionSettings, settingOverrides: pov.settingOverrides, appActions: pov.appActions || {}, migration: pov.migration || null, cbiProfile: pov.cbiProfile, sslCertificate: pov.sslCertificate });
+      const ziaPayload = () => ({ baseline: pov.baseline, scope: pov.scope, prefix, disabledRules: pov.disabledRules, actionSettings: pov.actionSettings, settingOverrides: pov.settingOverrides, appActions: pov.appActions || {}, migration: pov.migration || null, useDefaultRules: !!pov.useDefaultRules, cbiProfile: pov.cbiProfile, sslCertificate: pov.sslCertificate });
       const steps = [
         payloads.zcc.windows && { key: 'zccWin', product: 'zcc', stage: 'zcc', label: 'Client Connector (Windows)', platform: 'windows', payload: payloads.zcc.windows },
         payloads.zcc.macos && { key: 'zccMac', product: 'zcc', stage: 'zcc', label: 'Client Connector (macOS)', platform: 'macos', payload: payloads.zcc.macos },
@@ -2834,7 +2863,7 @@
           if (st.product === 'zia' || st.product === 'zpa' || st.product === 'aiguard') {
             const p = await api.call('POST', `/v2/${st.product}/plan`, st.payload);
             return { status: (p.errors && p.errors.length) ? 'error' : 'ok', error: (p.errors || []).join(' '), payload: st.payload, planId: p.planId, counts: p.counts, rows: p.ledger, warnings: p.warnings,
-              shadow: p.shadow || null, forecast: p.forecast || null, manualSteps: p.manualSteps || null };
+              shadow: p.shadow || null, forecast: p.forecast || null, manualSteps: p.manualSteps || null, resolved: p.resolved ? { defaultRuleOffer: p.resolved.defaultRuleOffer || [] } : null };
           }
           if (st.product === 'zcc') {
             const p = await api.call('POST', `/zcc/app-profiles/${st.platform}/dryrun`, st.payload);
@@ -2910,7 +2939,7 @@
                   {!applied && <button className="btn btn-ghost btn-sm" style={{marginLeft:'auto'}} onClick={() => go(st.stage)} disabled={!!busy}>Edit</button>}</h3>
                 {cur && cur.error && <div className="alert alert-danger"><span>{cur.error}</span></div>}
                 {cur && (cur.warnings || []).slice(0, 6).map((w, i) => <div key={i} className="form-hint" style={{color:'var(--accent-amber)'}}>⚠ {w}</div>)}
-                {pl && !rs && st.product === 'zia' && <PlanExtras plan={pl} keep={pl.keep || []} onKeep={(k) => setPlans(prev => ({ ...prev, [st.key]: { ...prev[st.key], keep: k } }))} />}
+                {pl && !rs && st.product === 'zia' && <PlanExtras plan={pl} pov={pov} keep={pl.keep || []} onKeep={(k) => setPlans(prev => ({ ...prev, [st.key]: { ...prev[st.key], keep: k } }))} />}
                 {cur && cur.rows && (
                   <details open={cur.rows.length <= 12}><summary style={{cursor:'pointer', fontSize:'12px'}}>{cur.rows.length} object{cur.rows.length === 1 ? '' : 's'}</summary><LedgerTable ledger={cur.rows} filterProduct /></details>
                 )}

@@ -12,7 +12,7 @@
 const list = (r) => (Array.isArray(r) ? r : (r && (r.list || r.items)) || []);
 const ISOLATE_USER_AGENTS = ['OPERA', 'FIREFOX', 'MSIE', 'MSEDGE', 'CHROME', 'SAFARI', 'MSCHREDGE'];
 
-async function resolveForTenant(client, templateIn, { cbiProfile = null } = {}) {
+async function resolveForTenant(client, templateIn, { cbiProfile = null, useDefaultRules = false } = {}) {
   const template = JSON.parse(JSON.stringify(templateIn));
   const warnings = [], errors = [];
   const info = { cbi: null, firewallApps: null };
@@ -154,7 +154,9 @@ async function resolveForTenant(client, templateIn, { cbiProfile = null } = {}) 
     let tenantRules = null;
     try { tenantRules = list(await client.apiCall('GET', path)); } catch (e) { continue; }
     const notes = [];
-    const res = fn(policies[key], tenantRules, notes);
+    const res = fn(policies[key], tenantRules, notes, { useDefaultRules });
+    if (res.offer && res.offer.length) (info.defaultRuleOffer = info.defaultRuleOffer || []).push(...res.offer);
+    if (res.defaultUpdates && res.defaultUpdates.length) (template.defaultRuleUpdates = template.defaultRuleUpdates || []).push(...res.defaultUpdates);
     const kept = new Set(res.rules.map(r => r.name));
     for (const r of policies[key]) if (!kept.has(r.name)) coveredBy(COV_CATEGORY[key], r.name, notes);
     policies[key] = res.rules;
