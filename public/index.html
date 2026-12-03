@@ -647,7 +647,7 @@
     // ========================
     // App Version
     // ========================
-    const APP_VERSION = '2.12.2';
+    const APP_VERSION = '2.12.3';
     const BUILD_DATE = '2026-03-30';
 
     // ========================
@@ -1234,6 +1234,7 @@
                     <summary style={{cursor:'pointer', fontWeight:600, fontSize:'14px'}}>Version history</summary>
                     <div style={{marginTop:'0.75rem', lineHeight:1.7}}>
                     <div style={{paddingLeft:'1rem', fontSize:'12px'}}>
+                      <div><strong>v2.12.3</strong> — Client Connector Bulk Rule Manager: a forwarding profile still used by an app profile is shown and blocked instead of being rejected by ZCC; a trusted network that ZCC refuses to delete because a forwarding profile uses all trusted networks is explained.</div>
                       <div><strong>v2.12.2</strong> — Option on the Rules step: use the tenant's default firewall rule for block-all. On a tenant whose Default Firewall Filtering Rule allows, it is set to Block/Drop instead of creating a block-everything-else rule; Undo puts the previous action back. (ZIA does not let the API change the default SSL rule's action, so Inspect-everything-else stays a rule.)</div>
                       <div><strong>v2.12.1</strong> — Firewall, SSL inspection and sandbox rules are checked against the tenant's predefined and default rules. A rule that only repeats what the tenant already does is not created; the dry run shows it as Already in tenant and names the tenant rule. Block-QUIC always stays at the top.</div>
                       <div><strong>v2.12.0</strong> — Import from an existing vendor (Palo Alto, Fortinet, Cisco Secure Access, Netskope): URL categories, custom URL lists, SSL exemptions and firewall rules mapped to Zscaler, checked and reviewed before the dry run. Bulk Rule Manager for Private Access, Digital Experience and Client Connector, like the ZIA one. Client Connector install wizard filled in from the POV (cloud name, domain, policy tokens; Windows MSI and EXE, macOS). Archive, restore and delete POVs from the left pane. News and shopping sites allowed. Microsoft shop or Google shop question. DNS rules only where Zscaler's predefined DNS rules don't already act; predefined DLP dictionaries used before new ones are made.</div>
